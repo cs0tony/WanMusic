@@ -73,7 +73,7 @@ def main():
     host = build('plugin-host', 'host', '-DBUILD_TESTING=ON')
     if os.name == 'nt':
         # Deploy the host independently of the desktop build.
-        run(qt / 'bin/windeployqt.exe', '--release', '--compiler-runtime', '--no-translations',
+        run(qt / 'bin/windeployqt.exe', '--compiler-runtime', '--no-translations',
             '--no-opengl-sw', host / 'WanMusicPluginHost.exe')
     run('ctest', '--test-dir', host, '--output-on-failure', '--no-tests=error')
     if options.components:

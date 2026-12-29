@@ -162,7 +162,8 @@ def windows(build, qt, stage, dest, ver):
     for pattern in ('av*.dll', 'sw*.dll', 'QWK*.dll'):
         for dll in (build / 'bin').glob(pattern):
             shutil.copy2(dll, runtime)
-    run(qt / 'bin/windeployqt.exe', '--release', '--compiler-runtime', '--no-translations', '--no-opengl-sw',
+    # With LLVM-MinGW, --release can filter out qwindows.dll and other plugins with debug info.
+    run(qt / 'bin/windeployqt.exe', '--compiler-runtime', '--no-translations', '--no-opengl-sw',
         '--qmldir', qml_sources(stage), runtime / 'WanMusic.exe', runtime / 'WanMusicPluginHost.exe')
     dependency_dir = Path(os.environ['WAN_WINDOWS_DEPS']) / 'bin'
     for pattern in ('libcrypto-*-x64.dll', 'libssl-*-x64.dll', 'zlib1.dll'):

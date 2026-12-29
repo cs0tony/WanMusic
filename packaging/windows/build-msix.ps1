@@ -93,7 +93,7 @@ Write-Host '==> windeployqt…'
 Push-Location $staging
 try {
     $qmlRoot = [string](Resolve-Path (Join-Path $PSScriptRoot '..\..'))
-    & (Join-Path $QtBin 'windeployqt.exe') --release --no-opengl-sw --qmldir $qmlRoot (Join-Path $staging 'WanMusic.exe') (Join-Path $staging 'WanMusicPluginHost.exe')
+    & (Join-Path $QtBin 'windeployqt.exe') --no-opengl-sw --qmldir $qmlRoot (Join-Path $staging 'WanMusic.exe') (Join-Path $staging 'WanMusicPluginHost.exe')
     if ($LASTEXITCODE -ne 0) { throw "windeployqt 失败（$LASTEXITCODE）" }
 } finally { Pop-Location }
 
