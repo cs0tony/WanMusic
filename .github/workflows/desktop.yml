@@ -4,7 +4,7 @@ on:
   workflow_call:
     inputs:
       host:
-        description: Qt desktop host (linux, mac or windows)
+        description: Build host (linux, linux_arm64, mac, mac-intel or windows)
         type: string
         required: true
       arch:
@@ -12,9 +12,13 @@ on:
         type: string
         required: true
       upload:
-        description: Retain the verified installer and its checksum
+        description: Retain the verified package and its checksum
         type: boolean
         required: true
+      package_format:
+        description: Package format (native, appimage or tar)
+        type: string
+        default: native
       verify_install:
         description: Run installation and removal checks for release builds
         type: boolean
@@ -27,13 +31,14 @@ jobs:
   # The Windows installer gate checks GITHUB_JOB before installing anything.
   build:
     name: Build, test and verify
-    runs-on: ${{ fromJSON('{"linux":"ubuntu-24.04","mac":"macos-15","windows":"windows-2025"}')[inputs.host] }}
+    runs-on: ${{ fromJSON('{"linux":"ubuntu-24.04","linux_arm64":"ubuntu-24.04-arm","mac":"macos-15","mac-intel":"macos-15-intel","windows":"windows-2025"}')[inputs.host] }}
     timeout-minutes: 90
     env:
       QT_VERSION: '6.12.1'
       # Windows may default to cp1252 when Python writes to the Actions log.
       PYTHONIOENCODING: 'utf-8'
       WANMUSIC_TEST_MODE: '1'
+      WAN_PACKAGE_FORMAT: ${{ inputs.package_format }}
       CMAKE_BUILD_PARALLEL_LEVEL: '3'
     steps:
       - name: Refuse non-hosted Windows runners before setup
@@ -70,12 +75,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libssl-dev zlib1g-dev dbus patchelf dpkg-dev \
+            libssl-dev zlib1g-dev dbus patchelf dpkg-dev xz-utils squashfs-tools desktop-file-utils \
             libxcb1-dev libxcb-icccm4-dev libxcb-keysyms1-dev libxcb-image0-dev \
             libxcb-shm0-dev libxcb-util-dev libxcb-cursor-dev libxcb-randr0-dev \
             libxcb-shape0-dev libxcb-xinerama0-dev libxcb-xkb-dev libxkbcommon-dev \
             libxkbcommon-x11-dev libgl1-mesa-dev libegl1-mesa-dev libpulse-dev \
-            libx11-dev libwayland-dev libvulkan-dev extra-cmake-modules pkg-config \
+            libx11-dev libxrandr2 libxext6 libdrm2 libwayland-dev libvulkan-dev extra-cmake-modules pkg-config \
             libavcodec-dev libavformat-dev libavutil-dev libswresample-dev
 
       - name: Build macOS OpenSSL for the deployment target
@@ -86,7 +91,7 @@ jobs:
           git clone --depth=1 --branch openssl-3.5.10 https://github.com/openssl/openssl.git
           cd openssl
           test "$(git rev-parse HEAD)" = 938b2b47eb2a7c2d12fd0f23aa14b560249883ca
-          ./Configure darwin64-arm64-cc no-shared no-tests --prefix="$RUNNER_TEMP/openssl-prefix" --libdir=lib
+          ./Configure "darwin64-$(uname -m)-cc" no-shared no-tests --prefix="$RUNNER_TEMP/openssl-prefix" --libdir=lib
           make -j3 build_sw
           make install_sw
           echo "WAN_OPENSSL=$RUNNER_TEMP/openssl-prefix" >> "$GITHUB_ENV"
@@ -109,7 +114,7 @@ jobs:
 
       - name: Install Qt and test tooling
         env:
-          QT_HOST: ${{ inputs.host }}
+          QT_HOST: ${{ inputs.host == 'mac-intel' && 'mac' || inputs.host }}
           QT_ARCH: ${{ inputs.arch }}
         shell: bash
         run: |
@@ -147,7 +152,7 @@ jobs:
         run: python packaging/ci.py --qt-root "${{ runner.temp }}/Qt"
 
       - name: Verify isolated DEB installation, repair and removal
-        if: runner.os == 'Linux' && inputs.verify_install
+        if: runner.os == 'Linux' && inputs.package_format == 'native' && inputs.verify_install
         timeout-minutes: 8
         run: python -I packaging/linux/deb_gate.py
 
@@ -158,32 +163,25 @@ jobs:
           WAN_INSTALLER_JOB: ${{ runner.environment }}-${{ github.run_id }}-${{ github.run_attempt }}
         run: python -I packaging/windows/installer_gate.py --verify-github-hosted
 
-      - name: Verify installer and SHA256SUMS
+      - name: Verify package and SHA256SUMS
+        id: verify
         if: steps.scope.outputs.quick != 'true'
-        shell: python
+        shell: bash
         run: |
-          import hashlib
-          import sys
-          from pathlib import Path
+          case "$WAN_PACKAGE_FORMAT" in
+            appimage) artifact="WanMusic-AppImage-$RUNNER_ARCH" ;;
+            tar) artifact="WanMusic-Tar-$RUNNER_ARCH" ;;
+            native) artifact="WanMusic-$RUNNER_OS-$RUNNER_ARCH" ;;
+            *) echo "Unsupported package format: $WAN_PACKAGE_FORMAT" >&2; exit 1 ;;
+          esac
+          python packaging/release.py --verify "$artifact"
+          echo "artifact=$artifact" >> "$GITHUB_OUTPUT"
 
-          dist = Path("build/dist")
-          sums = dist / "SHA256SUMS"
-          installer, = (path for path in dist.iterdir() if path != sums)
-          suffix = {"linux": ".deb", "darwin": ".dmg", "win32": "-setup.exe"}[sys.platform]
-          if not installer.name.endswith(suffix) or installer.is_symlink() or sums.is_symlink():
-              raise SystemExit(f"Unexpected installer or checksum file in {dist}")
-          with installer.open("rb") as package:
-              digest = hashlib.file_digest(package, "sha256").hexdigest()
-          expected = f"{digest}  {installer.name}"
-          if sums.read_text().splitlines() != [expected]:
-              raise SystemExit("Installer does not match SHA256SUMS")
-          print(expected)
-
-      - name: Upload verified installer
+      - name: Upload verified package
         if: inputs.upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: WanMusic-${{ runner.os }}-${{ runner.arch }}
+          name: ${{ steps.verify.outputs.artifact }}
           path: build/dist/
           if-no-files-found: error
           retention-days: 7

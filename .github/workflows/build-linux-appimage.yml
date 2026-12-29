@@ -1,0 +1,32 @@
+name: Build Linux AppImage
+
+on:
+  workflow_dispatch:
+    inputs:
+      arch:
+        description: Target architecture
+        type: choice
+        options: [all, x86_64, aarch64]
+        default: all
+  workflow_call:
+    inputs:
+      arch:
+        description: Target architecture (all, x86_64 or aarch64)
+        type: string
+        default: all
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(inputs.arch == 'all' && '["x86_64","aarch64"]' || format('["{0}"]', inputs.arch)) }}
+    uses: ./.github/workflows/desktop.yml
+    with:
+      host: ${{ matrix.arch == 'aarch64' && 'linux_arm64' || 'linux' }}
+      arch: ${{ matrix.arch == 'aarch64' && 'linux_gcc_arm64' || 'linux_gcc_64' }}
+      package_format: appimage
+      upload: true

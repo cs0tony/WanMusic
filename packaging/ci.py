@@ -2,6 +2,7 @@
 from argparse import ArgumentParser
 from pathlib import Path
 import os
+import platform
 import subprocess
 import sys
 
@@ -25,6 +26,8 @@ def check_windows_startup(binary, qt):
 def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument('--qt-root', type=Path, required=True)
+    parser.add_argument('--package-format', choices=('native', 'appimage', 'tar'),
+                        default=os.environ.get('WAN_PACKAGE_FORMAT', 'native'))
     parser.add_argument('--quick', action='store_true',
                         help='Check desktop startup and IPC without packaging (hosted CI only on Windows)')
     parser.add_argument('--components', action='store_true',
@@ -55,7 +58,8 @@ def main():
                   f'-DOPENSSL_INCLUDE_DIR={libs}/include']
     elif sys.platform == 'darwin':
         openssl = Path(os.environ['WAN_OPENSSL'])
-        flags += ['-DCMAKE_OSX_DEPLOYMENT_TARGET=14.4', '-DOPENSSL_USE_STATIC_LIBS=ON',
+        flags += [f'-DCMAKE_OSX_ARCHITECTURES={platform.machine()}',
+                  '-DCMAKE_OSX_DEPLOYMENT_TARGET=14.4', '-DOPENSSL_USE_STATIC_LIBS=ON',
                   f'-DOPENSSL_ROOT_DIR={openssl}', f'-DOPENSSL_INCLUDE_DIR={openssl}/include',
                   f'-DOPENSSL_CRYPTO_LIBRARY={openssl}/lib/libcrypto.a']
     os.environ['PATH'] = os.pathsep.join(prefix + [os.environ['PATH']])
@@ -95,7 +99,7 @@ def main():
     if os.name != 'nt':
         run(sys.executable, 'tests/lifecycle.py', app / binary)
     run(sys.executable, 'packaging/package.py', '--build', app, '--qt', qt,
-        '--output', ROOT / 'build/dist')
+        '--output', ROOT / 'build/dist', '--package-format', options.package_format)
 
 
 if __name__ == '__main__':

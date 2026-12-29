@@ -1,5 +1,6 @@
-"""Verify a staged WanMusic Widgets build and create a local installer."""
+"""Verify a staged WanMusic Widgets build and create a desktop package."""
 from argparse import ArgumentParser
+from functools import partial
 from hashlib import sha256
 from pathlib import Path
 import os
@@ -136,6 +137,7 @@ def macos(build, qt, stage, dest, ver):
     if not (contents / 'Resources/qml/QtQuick').is_dir():
         raise RuntimeError('Qt Quick modules missing')
     for exe in (host, binaries / 'WanMusic'):
+        run('lipo', '-verify_arch', platform.machine(), exe)
         linked = output('otool', '-L', exe).splitlines()[1:]
         for dependency in linked:
             path = dependency.strip().split(' (')[0]
@@ -227,16 +229,14 @@ def windows(build, qt, stage, dest, ver):
     return require(dest / f'WanMusic-{ver}-win64-setup.exe')
 
 
-def linux(build, qt, stage, dest, ver):
-    package = stage / 'deb'
+def linux(build, qt, stage, dest, ver, *, package_format):
+    package = stage / 'root'
     base = package / 'opt/wanmusic'
     installed = stage / 'installed'
     run('cmake', '--install', build, '--prefix', installed)
     shutil.copytree(installed / 'bin', base / 'bin')
     for folder in ('icons', 'applications', 'metainfo'):
         shutil.copytree(installed / 'share' / folder, package / 'usr/share' / folder)
-    desktop = require(package / f'usr/share/applications/{APP_ID}.desktop')
-    desktop.write_text(desktop.read_text().replace('Exec=WanMusic ', 'Exec=/opt/wanmusic/bin/WanMusic '))
     licenses(base / 'licenses')
     libs = base / 'lib'
     libs.mkdir()
@@ -264,10 +264,20 @@ def linux(build, qt, stage, dest, ver):
                 'libQt6Widgets.so.6', 'libQt6QuickWidgets.so.6'):
         require(libs / lib)
     smoke(base / 'bin')
-    return build_deb(package, dest, ver)
+    if package_format == 'native':
+        return build_deb(package, dest, ver)
+    arch = platform.machine()
+    if arch != 'x86_64' and not (arch == 'aarch64' and package_format == 'appimage'):
+        raise ValueError(f'Unsupported {package_format} architecture: {arch}')
+    extension = {'appimage': 'AppImage', 'tar': 'tar.xz'}[package_format]
+    archive = dest / f'WanMusic-{ver}-linux-{arch}.{extension}'
+    run('bash', ROOT / f'packaging/linux/{package_format}.sh', package, archive)
+    return require(archive)
 
 
 def build_deb(package, dest, ver):
+    desktop = require(package / f'usr/share/applications/{APP_ID}.desktop')
+    desktop.write_text(desktop.read_text().replace('Exec=WanMusic ', 'Exec=/opt/wanmusic/bin/WanMusic '))
     architecture = output('dpkg', '--print-architecture')
     control = package / 'DEBIAN/control'
     control.parent.mkdir()
@@ -276,7 +286,7 @@ Version: {ver}
 Architecture: {architecture}
 Maintainer: WanMusic Contributors
 Description: WanMusic desktop music player with optional music sources and lyrics interfaces
-Depends: libssl3t64, libstdc++6, libc6, zlib1g, libgl1, libegl1, libfontconfig1, libdbus-1-3, libpulse0, libx11-6, libxkbcommon-x11-0, libxcb-cursor0, libxcb-icccm4, libxcb-keysyms1, libxcb-randr0, libxcb-shape0, libxcb-xkb1, libwayland-client0
+Depends: libssl3t64, libstdc++6, libc6, zlib1g, libgl1, libegl1, libdrm2, libfontconfig1, libdbus-1-3, libpulse0, libx11-6, libxrandr2, libxext6, libxkbcommon-x11-0, libxcb-cursor0, libxcb-icccm4, libxcb-keysyms1, libxcb-randr0, libxcb-shape0, libxcb-xkb1, libwayland-client0
 """)
     destfile = dest / f'wanmusic_{ver}_{architecture}.deb'
     run('dpkg-deb', '--build', '--root-owner-group', package, destfile)
@@ -288,12 +298,16 @@ def main():
     parser = ArgumentParser(description=__doc__)
     for flag in ('build', 'qt', 'output'):
         parser.add_argument('--' + flag, required=True, type=Path)
+    parser.add_argument('--package-format', choices=('native', 'appimage', 'tar'), default='native')
     options = parser.parse_args()
+    if sys.platform != 'linux' and options.package_format != 'native':
+        parser.error('AppImage and tar.xz require Linux')
     dest = options.output.resolve()
     dest.mkdir(parents=True, exist_ok=True)
     if any(dest.iterdir()):
         parser.error('Use an empty output directory')
-    target = {'darwin': macos, 'win32': windows, 'linux': linux}[sys.platform]
+    target = {'darwin': macos, 'win32': windows,
+              'linux': partial(linux, package_format=options.package_format)}[sys.platform]
     with tempfile.TemporaryDirectory(dir=dest) as stage:
         installer = target(options.build.resolve(), options.qt.resolve(), Path(stage), dest, version(ROOT))
     with (dest / 'SHA256SUMS').open('x', encoding='utf-8') as checksums:

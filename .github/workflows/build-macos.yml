@@ -1,9 +1,19 @@
-name: Build macOS arm64 (DMG)
+name: Build macOS (DMG)
 
 on:
   workflow_dispatch:
+    inputs:
+      arch:
+        description: Target architecture
+        type: choice
+        options: [all, arm64, x86_64]
+        default: all
   workflow_call:
     inputs:
+      arch:
+        description: Target architecture (all, arm64 or x86_64)
+        type: string
+        default: all
       verify_only:
         description: Run all checks without uploading the package
         type: boolean
@@ -14,8 +24,12 @@ permissions:
 
 jobs:
   build:
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(inputs.arch == 'all' && '["arm64","x86_64"]' || format('["{0}"]', inputs.arch)) }}
     uses: ./.github/workflows/desktop.yml
     with:
-      host: mac
+      host: ${{ matrix.arch == 'x86_64' && 'mac-intel' || 'mac' }}
       arch: clang_64
       upload: ${{ !inputs.verify_only }}

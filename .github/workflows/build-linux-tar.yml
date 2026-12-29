@@ -1,0 +1,17 @@
+name: Build Linux x64 (tar.xz)
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/desktop.yml
+    with:
+      host: linux
+      arch: linux_gcc_64
+      package_format: tar
+      upload: true

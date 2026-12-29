@@ -46,6 +46,7 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 packaging/release.py --check
+      - run: python3 packaging/test_release.py
 
   linux:
     needs: check
@@ -58,7 +59,24 @@ jobs:
     needs: check
     uses: ./.github/workflows/build-macos.yml
     with:
+      arch: all
       verify_only: false
+
+  appimage:
+    needs: check
+    uses: ./.github/workflows/build-linux-appimage.yml
+    with:
+      arch: all
+
+  linux-tar:
+    needs: check
+    uses: ./.github/workflows/build-linux-tar.yml
+
+  arch:
+    needs: check
+    uses: ./.github/workflows/build-arch.yml
+    with:
+      arch: all
 
   windows:
     needs: check
@@ -68,8 +86,8 @@ jobs:
       verify_install: true
 
   publish:
-    name: Verify installers and create release
-    needs: [linux, macos, windows]
+    name: Verify packages and create release
+    needs: [linux, macos, windows, appimage, linux-tar, arch]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

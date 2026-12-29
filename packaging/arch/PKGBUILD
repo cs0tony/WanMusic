@@ -5,7 +5,6 @@
 #
 # 本 PKGBUILD 从本地检出目录构建。
 #   - 本地：cd packaging/arch && makepkg -s
-
 #
 # 跟踪 main 的 AUR VCS 包见 packaging/aur/PKGBUILD（wanmusic-git）。
 # 版本号解析自根目录 CMakeLists.txt 的 project(VERSION)，无需随发版手改。
@@ -20,10 +19,10 @@ pkgver="$(sed -n 's/^project(WanMusic VERSION \([0-9][0-9.]*\).*/\1/p' \
 pkgrel=1
 pkgdesc="A desktop music player built with Qt Widgets"
 arch=('x86_64' 'aarch64')
-url="https://github.com/gh_cs0tony/WanMusic"
+url="https://github.com/cs0tony/WanMusic"
 license=('Apache-2.0')
 depends=(
-    'qt6-base'
+    'qt6-base>=6.11'
     'qt6-declarative'
     'qt6-5compat'
     'qt6-multimedia'
@@ -52,7 +51,7 @@ build() {
         -DBUILD_TESTING=OFF -DWANMUSIC_ENABLE_UI_TESTS=OFF \
         -DWANMUSIC_ENABLE_LTO=OFF \
         -DWANMUSIC_QML_LINT=OFF
-    cmake --build "${srcdir}/build" --parallel
+    cmake --build "${srcdir}/build" --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-3}"
 }
 
 package() {

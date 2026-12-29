@@ -1,29 +1,35 @@
 # WanMusic 桌面打包
 
-## 单独构建一个平台
+## 单独构建
 
-在 GitHub 的 **Actions** 页面选择下表中的工作流，点击 **Run workflow**，选好分支后运行。每次只构建所选平台。验收通过后，在该次运行的 **Artifacts** 中下载安装包和 `SHA256SUMS`，保留期为 7 天。
+在 GitHub 的 **Actions** 页面选择下表中的工作流，点击 **Run workflow**，选好分支后运行。macOS、AppImage 和 Arch Linux 的 `arch` 默认选 `all`，也可以只选一个架构。每个架构单独上传一个 Artifact，内含软件包和 `SHA256SUMS`，保留 7 天。
 
-| 工作流 | 安装包 |
-| --- | --- |
-| [Build Windows x64 (EXE)](../.github/workflows/build-windows.yml) | Inno Setup 安装程序 |
-| [Build macOS arm64 (DMG)](../.github/workflows/build-macos.yml) | Apple 芯片 Mac 的磁盘映像 |
-| [Build Linux x64 (DEB)](../.github/workflows/build-linux.yml) | Ubuntu 24.04 amd64 软件包 |
+| 独立工作流 | 架构 | 产物 |
+| --- | --- | --- |
+| [Build Windows x64 (EXE)](../.github/workflows/build-windows.yml) | x64 | Inno Setup 安装程序 |
+| [Build macOS (DMG)](../.github/workflows/build-macos.yml) | arm64、x86_64 | Apple 芯片和 Intel Mac 各一份 DMG |
+| [Build Linux x64 (DEB)](../.github/workflows/build-linux.yml) | amd64 | Ubuntu 24.04 DEB |
+| [Build Linux AppImage](../.github/workflows/build-linux-appimage.yml) | x86_64、aarch64 | 每个架构一份 AppImage |
+| [Build Linux x64 (tar.xz)](../.github/workflows/build-linux-tar.yml) | x86_64 | 便携压缩包 |
+| [Build Arch Linux](../.github/workflows/build-arch.yml) | x86_64、aarch64 | 每个架构一份 `.pkg.tar.zst` |
+
+下载 AppImage 后执行 `chmod +x 文件名.AppImage` 再启动。便携包解压后进入目录执行 `./run.sh`。两者均内置 Qt、FFmpeg 和音乐源宿主，基于 Ubuntu 24.04 构建，仍需系统提供 OpenSSL 3、zlib 和桌面图形运行库。
 
 ## 三平台验证
 
-向 `main` 提交拉取请求、推送到 `main` 或手动运行 [WanMusic desktop verification](../.github/workflows/ci.yml) 时，三个平台并行验证。此入口传入 `verify_only: true`，不上传安装包。
+向 `main` 提交拉取请求、推送到 `main` 或手动运行 [WanMusic desktop verification](../.github/workflows/ci.yml) 时，只并行验证 Windows x64、macOS arm64 和 Linux amd64 DEB。此入口传入 `verify_only: true`，不上传软件包。
 
 | 触发场景 | 检查范围 |
 | --- | --- |
 | 普通拉取请求 | `--quick` 模式。各平台只编译一次桌面程序，运行宿主测试、图标校验、启动、IPC 重连和单实例转发检查，跳过打包与安装验收 |
 | 涉及打包、工作流、CMake、Windows 图标模板或许可材料的拉取请求，以及无法确认变更范围的拉取请求 | 构建、启动和 IPC 检查、打包、SHA-256 校验，跳过安装验收 |
-| 推送到 `main`、手动验证、单平台构建 | 同样打包并校验，跳过安装验收。单平台构建还会上传安装包 |
-| 一键发布（含草稿和预发布） | 构建、打包并校验，Windows 和 Linux 还要通过安装验收才能发布 |
+| 推送到 `main`、手动验证 | 打包并校验三个目标，跳过安装验收 |
+| 单独运行 Build | 打包、校验并上传所选产物，跳过安装验收 |
+| 一键发布（含草稿和预发布） | 构建并校验 9 个包，Windows EXE 和 Linux DEB 还要通过安装验收才能发布 |
 
-Windows 在一次性 GitHub 托管环境中检查用户目录和注册表后，再启动应用验证 IPC。快速模式从构建目录启动，日常打包从暂存目录启动，一键发布从安装目录启动。macOS 和 Linux 通过带自检功能的构建验证启动与 IPC。
+Windows 在一次性 GitHub 托管环境中检查用户目录和注册表后，再启动应用验证 IPC。快速模式从构建目录启动，日常打包从暂存目录启动，一键发布从安装目录启动。macOS 和 Ubuntu 通过带自检功能的构建验证启动与 IPC。AppImage、便携包和 Arch 包还会解压后检查宿主与主程序启动。
 
-三个平台共用 [桌面构建步骤](../.github/workflows/desktop.yml)。各任务从干净检出构建，仓库权限只读，检出不保留凭证。单独构建和三平台验证都不会创建 Release、打标签或调用外部签名服务。
+Windows、macOS 和 Ubuntu 共用[桌面构建步骤](../.github/workflows/desktop.yml)。Arch Linux 在对应架构的容器中使用 [PKGBUILD](arch/PKGBUILD) 和系统 Qt 构建。各构建任务的仓库权限只读，检出不保留凭证。单独构建和三平台验证都不会创建 Release、打标签或调用外部签名服务。
 
 ## 一键发布
 
@@ -31,7 +37,7 @@ Windows 在一次性 GitHub 托管环境中检查用户目录和注册表后，�
 2. 填写与根目录 `CMakeLists.txt` 版本一致的标签，例如 `v0.1.0`。支持 `v0.1.0-rc.1` 等后缀，预发布请同时勾选 `prerelease`。标题留空时使用标签，说明留空时由 GitHub 自动生成。
 3. 默认勾选 `draft`，运行完成后在 **Releases** 检查草稿并手动发布。取消勾选会在验收通过后直接发布。可选的 `download_proxy` 仅在运行摘要中生成额外的下载链接。
 
-工作流并行调用三个平台的独立构建，分别核对安装包文件名和 SHA-256，再将 EXE、DMG、DEB 和一份合并的 `SHA256SUMS` 添加到 Release。只有发布任务具有仓库写权限。新标签以本次运行的提交为目标。已有标签指向其他提交，或同名 Release 或草稿已存在时，工作流会停止，保留原有附件。公开发布前请核对[第三方说明](../THIRD_PARTY_NOTICES.md)和各平台的签名情况。
+工作流并行调用上述 6 个独立构建，按[发布清单](release.py)核对全部 9 个包的文件名、版本、架构和 SHA-256。缺包、多包或校验失败都会停止发布。Release 包含这 9 个软件包和一份合并的 `SHA256SUMS`。只有发布任务具有仓库写权限。新标签以本次运行的提交为目标。已有标签指向其他提交，或同名 Release 或草稿已存在时，工作流会停止，保留原有附件。公开发布前请核对[第三方说明](../THIRD_PARTY_NOTICES.md)和各平台的签名情况。
 
 ## 构建与验证
 
@@ -39,9 +45,12 @@ Windows 在一次性 GitHub 托管环境中检查用户目录和注册表后，�
 
 | 系统 | 输出 | 标识和依赖 |
 | --- | --- | --- |
-| macOS arm64 | DMG | `com.wanmusicproject.wanmusic`，macOS 14.4 部署目标，固定源码构建 OpenSSL 3.5.10 静态库 |
+| macOS arm64、x86_64 | DMG | `com.wanmusicproject.wanmusic`，macOS 14.4 部署目标，按架构从固定源码构建 OpenSSL 3.5.10 静态库 |
 | Windows x64 | Inno Setup EXE | `WanMusicProject.WanMusic`，Qt LLVM-MinGW、MSYS2 CLANG64 OpenSSL 和 zlib |
-| Ubuntu 24.04 amd64 | DEB | `io.github.WanMusicProject.WanMusic`，系统 OpenSSL 3、zlib |
+| Ubuntu 24.04 amd64、arm64 | DEB、AppImage、tar.xz | `io.github.WanMusicProject.WanMusic`，系统 OpenSSL 3、zlib，arm64 仅构建 AppImage |
+| Arch Linux、Arch Linux ARM | pkg.tar.zst | 使用发行版提供的 Qt、FFmpeg 和 OpenSSL，依赖见 PKGBUILD |
+
+Linux 上 `packaging/ci.py` 和 `packaging/package.py` 默认生成 DEB。传入 `--package-format appimage` 使用 `squashfs-tools` 和 `desktop-file-utils` 打包，并下载校验固定版本的 AppImage 运行时。传入 `--package-format tar` 使用 `xz-utils` 生成便携包。Arch 本地构建请先准备 PKGBUILD 依赖和 Python，再以普通用户运行 `bash packaging/arch/ci-build.sh`。
 
 在具备工作流依赖的干净检出中可运行 `python3 packaging/ci.py --qt-root "$HOME/Qt"`。Qt 根目录必须包含唯一匹配的 `6.12.1/<kit>`。macOS 需指定 `WAN_OPENSSL` 为独立 OpenSSL 安装前缀，Windows 需指定 `WAN_WINDOWS_DEPS` 为 CLANG64 前缀，并使用与 Qt 6.12.1 运行库匹配的 `Tools/llvm-mingw-20260602-ucrt-x86_64`。工作流会核对该 Windows 编译器归档的 SHA-256。在 macOS 上生成 Windows 便携预览的步骤见[交叉构建说明](../docs/WINDOWS_VALIDATION.md)。输出在 `build/dist`，重复打包请使用新输出目录。组件检查见[验证说明](../docs/VALIDATION.md)。
 
@@ -58,11 +67,11 @@ python3 packaging/package.py --build build/local --qt "$QT" \
 
 ## 安装边界
 
-- `WanMusicPluginHost` 必须与主程序同目录。macOS 放在 `WanMusic.app/Contents/MacOS`，Windows 放在每用户安装目录，DEB 放在 `/opt/wanmusic/bin`。打包阶段校验两个可执行文件和 Qt Core、Network、Gui、Concurrent、Widgets、QuickWidgets。宿主清理父进程环境，运行库必须能够通过安装目录或相对 RPATH 解析。
+- `WanMusicPluginHost` 必须与主程序同目录。macOS 放在 `WanMusic.app/Contents/MacOS`，Windows 放在每用户安装目录，DEB 放在 `/opt/wanmusic/bin`，Arch 放在 `/usr/bin`。AppImage 和便携包分别使用包内的 `usr/bin` 和 `bin`。宿主清理父进程环境，运行库必须能够通过系统路径、安装目录或相对 RPATH 解析。
 - 安装包包含许可文件、桌面程序与宿主。打包前检查测试文件、音源清单、数据库、日志、证书私钥等是否误入构建树。
-- Windows Inno 使用独立的 `D8F6E518-0B23-4F1F-9177-4417EC56D06D`。升级保持此 GUID，卸载清理安装文件、快捷方式及本应用创建的 AppUserModelId 值。卸载程序保留用户数据。macOS 使用 Applications 拖放安装，Linux 使用系统包管理器。移除应用前如需清理帐号和插件数据，应在应用内退出帐号并卸载插件。
+- Windows Inno 使用独立的 `D8F6E518-0B23-4F1F-9177-4417EC56D06D`。升级保持此 GUID，卸载清理安装文件、快捷方式及本应用创建的 AppUserModelId 值。卸载程序保留用户数据。macOS 使用 Applications 拖放安装，DEB 和 Arch 包使用系统包管理器安装。移除应用前如需清理帐号和插件数据，应在应用内退出帐号并卸载插件。
 - 打包脚本检查主程序是否含验收驱动，并从暂存目录运行宿主帮助命令。macOS 和 Linux 的 CI 使用独立测试构建执行 API、IPC 自检。正式包仅通过外部脚本启动隔离的后台进程，检查两次 UI 重连和单实例转发。macOS 图形测试临时提供 Qt 离屏驱动，安装包仅保留 Cocoa。打包脚本不会挂载 DMG 或启动安装器。Windows 的应用启动检查见下节。
-- Arch、AUR、Flatpak、AppImage、便携 tar 和 MSIX 保留为手动备选方案，不进入主工作流。Arch 脚本要求已备好 PKGBUILD 依赖的普通用户环境。AUR 模板需先确认并指定 WANMUSIC_SOURCE_URL。AppImage 要求在 LINUXDEPLOY_DIR 下预先放好对应架构且已核验的 linuxdeploy、linuxdeploy-plugin-qt 可执行文件，可用 QT_PREFIX 和 FCITX5_QT_PLUGIN 指定 Qt 目录及额外的输入法插件。
+- AUR、Flatpak 和 MSIX 保留为手动备选方案。AUR 模板需先确认并指定 `WANMUSIC_SOURCE_URL`。旧的本地 `packaging/build-linux*.sh` 脚本仍可独立使用，其中 `build-linux.sh` 需要预先准备 linuxdeploy 和 linuxdeploy-plugin-qt。
 
 ## Windows 安装器验收
 

@@ -23,6 +23,7 @@ jobs:
   macos:
     uses: ./.github/workflows/build-macos.yml
     with:
+      arch: arm64
       verify_only: true
   windows:
     uses: ./.github/workflows/build-windows.yml
