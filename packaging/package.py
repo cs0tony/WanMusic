@@ -154,19 +154,45 @@ def macos(build, qt, stage, dest, ver):
     return dmg
 
 
+def deploy_windows_dlls(runtime, reader, binaries, sources):
+    """Follow x64 PE imports using only the staged files and the selected build kits."""
+    available = {dll.name.casefold(): dll for folder in reversed([runtime, *sources])
+                 for dll in folder.glob('*.dll')}
+    pending = list(binaries)
+    needed = set()
+    while pending:
+        lines = output(reader, '--coff-imports', *pending)
+        formats = re.findall(r'^Format: (.+)$', lines, re.M)
+        if len(formats) != len(pending) or set(formats) != {'COFF-x86-64'}:
+            raise ValueError(f'Expected {len(pending)} x64 PE files, got {formats}')
+        imports = {s.casefold() for s in re.findall(r'^  Name: (.+\.dll)$', lines, re.I | re.M)}
+        pending = []
+        for name in sorted(imports - needed):
+            dll = available.get(name)
+            if dll is None:
+                continue
+            if dll.parent != runtime:
+                print(f'Deploying dependency: {dll.name}')
+                dll = Path(shutil.copy2(dll, runtime))
+            pending.append(dll)
+        needed.update(imports)
+    return sorted(name for name in needed - available.keys() if not name.startswith(('api-ms-', 'ext-ms-')))
+
+
 def windows(build, qt, stage, dest, ver):
     runtime = stage / 'runtime'
     runtime.mkdir()
-    for name in ('WanMusic.exe', 'WanMusicPluginHost.exe'):
-        shutil.copy2(require(build / 'bin' / name), runtime)
+    binaries = [runtime / 'WanMusic.exe', runtime / 'WanMusicPluginHost.exe']
+    for binary in binaries:
+        shutil.copy2(require(build / 'bin' / binary.name), binary)
     for pattern in ('av*.dll', 'sw*.dll', 'QWK*.dll'):
         for dll in (build / 'bin').glob(pattern):
             shutil.copy2(dll, runtime)
     # With LLVM-MinGW, --release can filter out qwindows.dll and other plugins with debug info.
     run(qt / 'bin/windeployqt.exe', '--compiler-runtime', '--no-translations', '--no-opengl-sw',
-        '--qmldir', qml_sources(stage), runtime / 'WanMusic.exe', runtime / 'WanMusicPluginHost.exe')
+        '--qmldir', qml_sources(stage), *binaries)
     dependency_dir = Path(os.environ['WAN_WINDOWS_DEPS']) / 'bin'
-    for pattern in ('libcrypto-*-x64.dll', 'libssl-*-x64.dll', 'zlib1.dll'):
+    for pattern in ('libcrypto-*-x64.dll', 'libssl-*-x64.dll'):
         matches = list(dependency_dir.glob(pattern))
         if len(matches) != 1:
             raise RuntimeError(f'Expected one {pattern} in {dependency_dir}')
@@ -174,9 +200,15 @@ def windows(build, qt, stage, dest, ver):
     for library in ('Qt6Concurrent.dll', 'Qt6Gui.dll', 'Qt6Network.dll', 'Qt6Widgets.dll', 'Qt6QuickWidgets.dll'):
         if not (runtime / library).exists():
             shutil.copy2(require(qt / 'bin' / library), runtime)
-    licenses(runtime / 'licenses')
-    # The Windows CI kit ships the LLVM runtime alongside Qt's compiler.
     llvm = qt.parents[1] / 'Tools/llvm-mingw-20260602-ucrt-x86_64'
+    # MSYS2 ships both libz-1.dll and zlib1.dll. Follow the actual import name.
+    reader = require(llvm / 'bin/llvm-readobj.exe') if llvm.is_dir() else 'llvm-readobj'
+    external = deploy_windows_dlls(runtime, reader, binaries, [qt / 'bin', llvm / 'bin', dependency_dir])
+    system = Path(os.environ['SystemRoot']) / 'System32'
+    missing = [name for name in external if not (system / name).is_file()]
+    if missing:
+        raise RuntimeError(f'Unresolved Windows DLLs: {missing}')
+    licenses(runtime / 'licenses')
     if llvm.is_dir():
         shutil.copy2(require(llvm / 'LICENSE.TXT'), runtime / 'licenses/LLVM.txt')
     for name in ('platforms/qwindows.dll', 'sqldrivers/qsqlite.dll', 'qml/QtQuick/qmldir'):

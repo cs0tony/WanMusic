@@ -3,6 +3,7 @@ from contextlib import ExitStack
 from hashlib import sha256
 from pathlib import Path
 import os
+import runpy
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -68,6 +69,30 @@ class InstallerGateTest(unittest.TestCase):
         (self.root / 'WanMusic-2.0.0-win64-setup.exe').touch()
         with self.assertRaises(RuntimeError):
             gate.installer(self.root)
+
+    def test_deploy_imported_zlib_and_transitive_dlls(self):
+        deploy = runpy.run_path(str(gate.ROOT / 'packaging/package.py'))['deploy_windows_dlls']
+        runtime, deps = self.root / 'runtime', self.root / 'deps'
+        runtime.mkdir()
+        deps.mkdir()
+        for name in ('libz-1.dll', 'zlib1.dll', 'other.dll'):
+            (deps / name).touch()
+        imports = {
+            'WanMusic.exe': ['LIBZ-1.dll', 'Qt6Core.dll', 'api-ms-win-crt-stdio-l1-1-0.dll'],
+            'Qt6Core.dll': ['other.dll'],
+            'libz-1.dll': ['KERNEL32.dll'],
+            'other.dll': ['Qt6Core.dll', 'missing.dll'],
+        }
+        (runtime / 'Qt6Core.dll').touch()
+
+        def readobj(args, **kwargs):
+            return ''.join('Format: COFF-x86-64\n' + ''.join(f'  Name: {dll}\n' for dll in imports[path.name])
+                           for path in args[2:])
+
+        with patch('subprocess.check_output', side_effect=readobj), patch('builtins.print'):
+            external = deploy(runtime, 'llvm-readobj', [runtime / 'WanMusic.exe'], [deps])
+        self.assertEqual(external, ['kernel32.dll', 'missing.dll'])
+        self.assertEqual({p.name for p in runtime.iterdir()}, {'libz-1.dll', 'Qt6Core.dll', 'other.dll'})
 
     def test_reject_foreign_uninstall_command(self):
         for name in (*gate.PROGRAMS, 'unins000.exe'):

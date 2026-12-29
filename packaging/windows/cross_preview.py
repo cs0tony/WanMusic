@@ -8,23 +8,13 @@ job. Resolve PE imports from the staged Windows Qt kit and compiler runtime.
 import argparse
 import hashlib
 from pathlib import Path
-import re
 import shutil
-import subprocess
 import sys
 import tempfile
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from package import audit, check_desktop, licenses, require, ROOT, version
-
-
-def imports(reader, paths):
-    lines = subprocess.check_output([reader, '--coff-imports', *paths], text=True)
-    formats = re.findall(r'^Format: (.+)$', lines, re.M)
-    if len(formats) != len(paths) or set(formats) != {'COFF-x86-64'}:
-        raise ValueError(f'Expected {len(paths)} x64 PE files, got {formats}')
-    return {s.casefold() for s in re.findall(r'^  Name: (.+\.dll)$', lines, re.I | re.M)}
+from package import audit, check_desktop, deploy_windows_dlls, licenses, require, ROOT, version
 
 
 def stage(destination, build, qt, llvm):
@@ -43,18 +33,9 @@ def stage(destination, build, qt, llvm):
                         ignore=shutil.ignore_patterns('designer', 'tooling', '*.qmltypes', '*.pdb'))
     (destination / 'qt.conf').write_text('[Paths]\nPrefix=.\nPlugins=.\nQmlImports=qml\n', encoding='utf-8')
     shutil.copy2(require(qt / 'bin/Qt6Concurrent.dll'), destination)
-    available = {p.name.casefold(): p for p in (qt / 'bin').glob('*.dll')}
     reader = require(llvm / 'bin/llvm-readobj')
-    needed = set()
-    pending = [p for p in destination.rglob('*') if p.suffix in ('.dll','.exe')]
-    while pending:
-        needed |= imports(reader, pending)
-        missing = (needed & available.keys()) - {p.name.casefold() for p in destination.glob('*.dll')}
-        pending = []
-        for name in sorted(missing):
-            path = Path(shutil.copy2(available[name], destination))
-            pending.append(path)
-    system = sorted(name for name in needed - available.keys() if not name.startswith(('api-ms-', 'ext-ms-')))
+    binaries = [p for p in destination.rglob('*') if p.suffix in ('.dll', '.exe')]
+    system = deploy_windows_dlls(destination, reader, binaries, [qt / 'bin'])
     unknown = set(system) - WINDOWS_SYSTEM
     if unknown:
         raise RuntimeError(f'Unresolved PE dependencies: {sorted(unknown)}')
