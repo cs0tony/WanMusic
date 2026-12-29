@@ -1,0 +1,21 @@
+name: Build Windows x64 (EXE)
+
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      verify_only:
+        description: Run all checks without uploading the package
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/desktop.yml
+    with:
+      host: windows
+      arch: win64_llvm_mingw
+      upload: ${{ !inputs.verify_only }}

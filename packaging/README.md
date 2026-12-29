@@ -1,6 +1,20 @@
 # WanMusic 桌面打包
 
-主工作流位于 `.github/workflows/ci.yml`。合入 main、向 main 提交拉取请求或手动触发时，三个独立任务从干净检出构建。仓库权限只读，检出不保留凭证。任务只在运行器内生成安装包和 SHA256SUMS，结束后工作区随运行器销毁。没有上传、发布、推送、打标签或调用外部署名服务的步骤。
+## 单独构建一个平台
+
+在 GitHub 的 **Actions** 页面选择下表中的工作流，点击 **Run workflow**，选好分支后运行。每次只构建所选平台。验收通过后，在该次运行的 **Artifacts** 中下载安装包和 `SHA256SUMS`，保留期为 7 天。
+
+| 工作流 | 安装包 |
+| --- | --- |
+| [Build Windows x64 (EXE)](../.github/workflows/build-windows.yml) | Inno Setup 安装程序 |
+| [Build macOS arm64 (DMG)](../.github/workflows/build-macos.yml) | Apple 芯片 Mac 的磁盘映像 |
+| [Build Linux x64 (DEB)](../.github/workflows/build-linux.yml) | Ubuntu 24.04 amd64 软件包 |
+
+## 三平台验证
+
+向 `main` 提交拉取请求、推送到 `main` 或手动运行 [WanMusic desktop verification](../.github/workflows/ci.yml) 时，三个平台并行构建并验收。此入口传入 `verify_only: true`，只在日志中显示校验值，运行结束后不保留安装包。
+
+三个平台共用 [桌面构建步骤](../.github/workflows/desktop.yml)。各任务从干净检出构建，仓库权限只读，检出不保留凭证。工作流不会创建 Release、打标签或调用外部签名服务。
 
 ## 构建与验证
 

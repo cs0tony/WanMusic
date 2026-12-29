@@ -1,0 +1,21 @@
+name: Build Linux x64 (DEB)
+
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      verify_only:
+        description: Run all checks without uploading the package
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/desktop.yml
+    with:
+      host: linux
+      arch: linux_gcc_64
+      upload: ${{ !inputs.verify_only }}
