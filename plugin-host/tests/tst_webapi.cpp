@@ -615,8 +615,16 @@ void TestWebApi::timers()
         const t3 = setTimeout(() => out.push('never'), 5);
         clearTimeout(t3);
         let count = 0;
-        const iv = setInterval(() => { out.push('i'); if (++count === 2) clearInterval(iv); }, 5);
-        setTimeout(() => { out.push(String(+t1 > 0)); setDone(out.join(',')); }, 30);
+        const iv = setInterval(() => {
+            out.push('i');
+            if (++count !== 2) return;
+            clearInterval(iv);
+            // Start observing cancellation only after both ticks have arrived.
+            setTimeout(() => {
+                out.push(String(+t1 > 0));
+                setDone(out.join(','));
+            }, 10);
+        }, 5);
     )JS");
     QVERIFY2(run.ok, qPrintable(run.error));
     QCOMPARE(run.result, QStringLiteral("a1,b,i,i,true"));
