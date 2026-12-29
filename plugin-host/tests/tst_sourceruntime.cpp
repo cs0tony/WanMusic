@@ -10,8 +10,9 @@
 #include <QFile>
 #include <QLocalServer>
 #include <QLocalSocket>
-#include <QRandomGenerator>
+#include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QUuid>
 #include <QtEndian>
 #include <QtTest>
 #include <algorithm>
@@ -289,9 +290,7 @@ public:
         }
         QStringList args{"--plugin", dir, "--data", data, "--socket", server.serverName()};
         if (withChallenge) {
-            challenge.resize(32);
-            for (auto &byte : challenge)
-                byte = char(QRandomGenerator::system()->generate() & 0xff);
+            challenge = QUuid::createUuid().toByteArray(QUuid::Id128);
             args << "--challenge";
         }
         args += extra;
@@ -304,7 +303,9 @@ public:
             return false;
         }
         if (withChallenge) {
-            host.write(challenge);
+            if (host.write(challenge) != challenge.size())
+                return false;
+            host.closeWriteChannel();
             // The read of it holds the host before it connects, so the bytes
             // go out now, not whenever the event loop comes around.
             host.waitForBytesWritten(3000);
@@ -414,13 +415,15 @@ public:
     {
         const QString type = frame.value("type").toString();
         if (type == "spawn") {
-            process.setProgram(frame.value("command").toString());
+            process.setProgram(QStandardPaths::findExecutable(frame.value("command").toString(),
+                                                               {QCoreApplication::applicationDirPath()}));
             process.setArguments(frame.value("args").toStringList());
             process.setWorkingDirectory(pluginDir);
             process.setProcessChannelMode(QProcess::SeparateChannels);
             process.start();
             const auto id = frame.value("id").toString();
             if (!process.waitForStarted(3000)) {
+                qWarning() << "spawn failed" << process.program() << process.errorString();
                 peer->send({{"type", "spawnResult"}, {"id", id}, {"ok", false}, {"message", "couldn't start"}});
                 return true;
             }
@@ -500,7 +503,7 @@ private slots:
         QVERIFY(save(demo + "/locales/zh-CN.json", demoLocale));
         plugin(dir.filePath("basic"), basicJson, basicIndex);
         plugin(dir.filePath("spawnable"),
-               spawnJson(QStringLiteral("[\"cat\", \"sleep\", \"sh\", \"bin/" "*\"]")), spawnIndex);
+               spawnJson(QStringLiteral("[\"wan_test_spawn_helper\"]")), spawnIndex);
         plugin(dir.filePath("spawnless"), spawnJson(QString()), spawnIndex);
         plugin(dir.filePath("ungranted"), spawnJson(QStringLiteral("[\"cat\"]")), spawnIndex);
 #ifdef Q_OS_WIN
@@ -893,26 +896,26 @@ export async function signInNow(options) {
             Program program(dir.filePath("spawnable"));
             const auto relay = [&program](Peer *p, const QVariantMap &frame) { return program.handle(p, frame); };
             const auto pump = [&program](Peer *p) { program.drain(p); };
+            const QString helper = QStringLiteral("wan_test_spawn_helper");
             const auto answer = peer.call("m4", "relay",
-                                          QVariantMap{{"command", "cat"}, {"feed", "hello from core\n"}}, 30000, relay,
-                                          pump);
-            QVERIFY(answer.value("ok").toBool());
+                                          QVariantMap{{"command", helper}, {"args", QStringList{"echo"}},
+                                                      {"feed", "hello from core\n"}}, 30000, relay, pump);
+            QVERIFY2(answer.value("ok").toBool(), qPrintable(answer.value("message").toString()));
             QCOMPARE(answer.value("value").toMap().value("line").toString(), "hello from core");
             QCOMPARE(answer.value("value").toMap().value("code").toInt(), 0);
             // What it wrote to stderr, for saying why it stopped.
             const auto errors = peer.call("m5", "relay",
-                                          QVariantMap{{"command", "sh"},
-                                                      {"args", QStringList{"-c", "echo out; echo bad >&2; exit 3"}}},
+                                          QVariantMap{{"command", helper}, {"args", QStringList{"fail"}}},
                                           30000, relay, pump);
-            QVERIFY(errors.value("ok").toBool());
+            QVERIFY2(errors.value("ok").toBool(), qPrintable(errors.value("message").toString()));
             QCOMPARE(errors.value("value").toMap().value("line").toString(), "out");
             QCOMPARE(errors.value("value").toMap().value("code").toInt(), 3);
             QVERIFY(errors.value("value").toMap().value("errors").toString().contains("bad"));
             // Killed: no code of its own, and no more lines after.
             const auto killed = peer.call("m6", "killIt",
-                                          QVariantMap{{"command", "sleep"}, {"args", QStringList{"30"}}}, 30000, relay,
+                                          QVariantMap{{"command", helper}, {"args", QStringList{"wait"}}}, 30000, relay,
                                           pump);
-            QVERIFY(killed.value("ok").toBool());
+            QVERIFY2(killed.value("ok").toBool(), qPrintable(killed.value("message").toString()));
             const auto done = killed.value("value").toMap();
             QVERIFY(done.value("code").toInt() != 0);
             QVERIFY(isNull(done.value("more")));
