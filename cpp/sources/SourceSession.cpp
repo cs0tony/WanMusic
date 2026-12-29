@@ -187,7 +187,7 @@ public:
 
     SourceConnection(QTcpSocket *socket, const SourceManifest &manifest, const QByteArray &token,
                      QObject *parent)
-        : QObject(parent), local(socket), patterns(manifest.permissions.network), credential(token)
+        : QObject(parent), local(socket), permissions(manifest.permissions), credential(token)
     {
         local->setParent(this);
         upstream.setProxy(QNetworkProxy::NoProxy);
@@ -275,7 +275,7 @@ private:
                 for (const auto c : name)
                     if (!(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') && c != '-' && c != '.')
                         return drop();
-                if (!SourceManifest::reaches(patterns, name)) return drop();
+                if (!SourceManifest::reaches(permissions, name)) return drop();
                 local->read(7 + count);
                 phase = Connecting;
                 QHostInfo::lookupHost(name, this, [this, port](const QHostInfo &answer) {
@@ -298,12 +298,15 @@ private:
 
     QTcpSocket *local;
     QTcpSocket upstream;
-    QStringList patterns;
+    SourcePermissions permissions;
     QByteArray credential;
     QTimer timeout;
     Phase phase = Greeting;
 };
+#endif
+} // namespace
 
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
 class SourceBroker final : public QObject
 {
 public:
@@ -332,7 +335,6 @@ private:
     int count = 0;
 };
 #endif
-} // namespace
 
 SourceSession::SourceSession(SourceStore *store, const QString &id, const QString &hostProgram,
                              const QString &language, QObject *parent)

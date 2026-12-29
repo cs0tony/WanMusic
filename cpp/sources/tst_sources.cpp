@@ -13,6 +13,7 @@
 #include <QProcess>
 #include <QStandardPaths>
 #include <QStringList>
+#include <QSysInfo>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
@@ -2005,8 +2006,8 @@ void tst_sources::githubRelease()
     GitHubStub stub;
     stub.releaseAnswer = R"({"tag_name":"v1.2.0",)"
         R"("zipball_url":"https://api.github.com/repos/owner/repo/zipball/v1.2.0",)"
-        R"("assets":[{"name":"plugin-linux-amd64.zip",)"
-        R"("browser_download_url":"https://github.com/owner/repo/releases/download/v1.2.0/plugin-linux-amd64.zip",)"
+        R"("assets":[{"name":"plugin-android-arm64.zip",)"
+        R"("browser_download_url":"https://github.com/owner/repo/releases/download/v1.2.0/plugin-android-arm64.zip",)"
         R"("url":"https://api.github.com/repos/owner/repo/releases/assets/0"}]})";
     SourceGitHub github;
     github.setConfig({stub.base(), stub.base(), ""});
@@ -2025,14 +2026,16 @@ void tst_sources::githubRelease()
     QVERIFY(stub.requests.first().path.endsWith("/repos/owner/repo/releases/latest"));
 
     // With one for this machine, it's that one, by the name it's known by.
-    stub.releaseAnswer = R"({"tag_name":"v1.2.0",)"
+    const auto asset = QStringLiteral("plugin-%1-%2.zip")
+        .arg(SourceGitHub::platformOs(), SourceGitHub::platformArch());
+    stub.releaseAnswer = QStringLiteral(R"({"tag_name":"v1.2.0",)"
         R"("zipball_url":"https://api.github.com/repos/owner/repo/zipball/v1.2.0",)"
-        R"("assets":[{"name":"plugin-darwin-arm64.zip",)"
-        R"("browser_download_url":"https://github.com/owner/repo/releases/download/v1.2.0/plugin-darwin-arm64.zip",)"
+        R"("assets":[{"name":"%1",)"
+        R"("browser_download_url":"https://github.com/owner/repo/releases/download/v1.2.0/%1",)"
         R"("url":"https://api.github.com/repos/owner/repo/releases/assets/0"},)"
         R"({"name":"plugin.zip",)"
         R"("browser_download_url":"https://github.com/owner/repo/releases/download/v1.2.0/plugin.zip",)"
-        R"("url":"https://api.github.com/repos/owner/repo/releases/assets/1"}]})";
+        R"("url":"https://api.github.com/repos/owner/repo/releases/assets/1"}]})").arg(asset).toUtf8();
     spin([&](auto done) { github.latestRelease("owner/repo", done); },
         [&](const SourceError &e, const SourceRelease r) {
             error = e;
@@ -2040,7 +2043,7 @@ void tst_sources::githubRelease()
         });
     SOURCE_OK(error);
     QCOMPARE(release.url,
-        QStringLiteral("https://github.com/owner/repo/releases/download/v1.2.0/plugin-darwin-arm64.zip"));
+        QStringLiteral("https://github.com/owner/repo/releases/download/v1.2.0/%1").arg(asset));
 
     // No release: the latest commit of the default branch, by its first dozen.
     stub.releaseNotFound = true;
@@ -2307,8 +2310,18 @@ void tst_sources::githubPickAsset()
     QCOMPARE(SourceGitHub::searchQuery(" radio "),
         QStringLiteral("radio topic:mygo-music-plugin archived:false"));
     QCOMPARE(SourceGitHub::topic(), QStringLiteral("mygo-music-plugin"));
+#if defined(Q_OS_LINUX)
+    QCOMPARE(SourceGitHub::platformOs(), QStringLiteral("linux"));
+#elif defined(Q_OS_WIN)
+    QCOMPARE(SourceGitHub::platformOs(), QStringLiteral("windows"));
+#elif defined(Q_OS_MACOS)
     QCOMPARE(SourceGitHub::platformOs(), QStringLiteral("darwin"));
-    QCOMPARE(SourceGitHub::platformArch(), QStringLiteral("arm64"));
+#endif
+    const auto cpu = QSysInfo::currentCpuArchitecture();
+    if (cpu == "x86_64")
+        QCOMPARE(SourceGitHub::platformArch(), QStringLiteral("amd64"));
+    else if (cpu == "arm64" || cpu == "aarch64")
+        QCOMPARE(SourceGitHub::platformArch(), QStringLiteral("arm64"));
 }
 
 void tst_sources::githubCancel()

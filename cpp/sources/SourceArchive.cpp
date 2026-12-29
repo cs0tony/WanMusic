@@ -58,13 +58,13 @@ struct Mode { bool dir = false, link = false, exec = false; };
 Mode modeOf(quint16 madeBy, quint32 attributes)
 {
     Mode mode;
-    const quint32 unix = attributes >> 16;
+    const quint32 unixMode = attributes >> 16;
     switch (madeBy >> 8) {
     case 3:   // Unix
     case 19:  // macOS
-        mode.dir = (unix & 0170000) == 0040000;
-        mode.exec = (unix & 0111) != 0;
-        mode.link = (unix & 0170000) == 0120000;
+        mode.dir = (unixMode & 0170000) == 0040000;
+        mode.exec = (unixMode & 0111) != 0;
+        mode.link = (unixMode & 0170000) == 0120000;
         break;
     default:
         mode.dir = (attributes & 0x10) != 0;
