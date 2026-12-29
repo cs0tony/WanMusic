@@ -1,0 +1,11 @@
+.codegraph/
+.DS_Store
+/build*/
+/out/
+/dist/
+__pycache__/
+*.pyc
+*.user
+*.pem
+*.key
+.env

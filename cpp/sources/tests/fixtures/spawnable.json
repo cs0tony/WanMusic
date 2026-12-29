@@ -1,0 +1,4 @@
+{
+  "id": "spawnable", "name": "Spawnable", "main": "index.js", "playback": "stream",
+  "permissions": {"process": ["cat", "echo", "missing-test-program"]}
+}

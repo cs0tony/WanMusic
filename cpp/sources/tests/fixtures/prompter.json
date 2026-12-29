@@ -1,0 +1,4 @@
+{
+  "id": "prompter", "name": "Prompter", "main": "index.js", "playback": "stream",
+  "permissions": {}
+}

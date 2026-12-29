@@ -1,0 +1,60 @@
+# Modified for WanMusic.
+# Maintainer: WanMusic Contributors
+#
+# WanMusic —— Arch Linux 本地包（wanmusic）。
+#
+# 本 PKGBUILD 从本地检出目录构建。
+#   - 本地：cd packaging/arch && makepkg -s
+
+#
+# 跟踪 main 的 AUR VCS 包见 packaging/aur/PKGBUILD（wanmusic-git）。
+# 版本号解析自根目录 CMakeLists.txt 的 project(VERSION)，无需随发版手改。
+
+pkgname=wanmusic
+# 版本单一来源：根目录 CMakeLists.txt 的 project(WanMusic VERSION x.y.z)。
+# 非 VCS 包 makepkg 无法把 pkgver() 的结果写回 PKGBUILD（CI 里该文件只读），
+# 硬编码 pkgver 会随版本发布漂移，所以直接在解析期读 CMakeLists.txt。
+_repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+pkgver="$(sed -n 's/^project(WanMusic VERSION \([0-9][0-9.]*\).*/\1/p' \
+    "${_repo_root}/CMakeLists.txt" | head -n 1)"
+pkgrel=1
+pkgdesc="A desktop music player built with Qt Widgets"
+arch=('x86_64' 'aarch64')
+url="https://github.com/gh_cs0tony/WanMusic"
+license=('Apache-2.0')
+depends=(
+    'qt6-base'
+    'qt6-declarative'
+    'qt6-5compat'
+    'qt6-multimedia'
+    # 应用走 QtMultimedia 的 FFmpeg 后端，必须显式带上后端提供者
+    'qt6-multimedia-ffmpeg'
+    # QML 运行时按插件方式加载：SVG 图标 / Wayland 平台插件
+    'qt6-svg'
+    'qt6-wayland'
+    'openssl'
+    'ffmpeg'
+    'hicolor-icon-theme'
+    'libx11'
+    'zlib'
+)
+makedepends=('cmake' 'ninja' 'pkgconf' 'qt6-shadertools')
+conflicts=('wanmusic-git' 'wanmusic-bin')
+options=('!debug' '!lto')
+# 源码就是当前仓库 checkout，不需要下载；makepkg 允许空 source/sha256sums
+source=()
+sha256sums=()
+
+build() {
+    cmake -B "${srcdir}/build" -S "${_repo_root}" -G Ninja \
+        -DCMAKE_BUILD_TYPE=None \
+        -DCMAKE_INSTALL_PREFIX=/usr \
+        -DBUILD_TESTING=OFF -DWANMUSIC_ENABLE_UI_TESTS=OFF \
+        -DWANMUSIC_ENABLE_LTO=OFF \
+        -DWANMUSIC_QML_LINT=OFF
+    cmake --build "${srcdir}/build" --parallel
+}
+
+package() {
+    DESTDIR="$pkgdir" cmake --install "${srcdir}/build"
+}

@@ -1,0 +1,13 @@
+{
+  "id": "aurora-radio",
+  "name": "山谷电台",
+  "version": "1.2.0",
+  "main": "index.js",
+  "playback": "stream",
+  "icon": "pc43.png",
+  "permissions": {
+    "network": ["radio.example", "cdn.example", "image.example", "account.example", "library.example"],
+    "process": ["local-player"]
+  },
+  "settings": [{"key": "region", "label": "Region"}]
+}

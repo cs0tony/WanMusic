@@ -1,0 +1,4 @@
+{
+  "id": "webin", "name": "Web", "main": "index.js", "playback": "stream",
+  "permissions": {"network": ["signin.example"]}
+}

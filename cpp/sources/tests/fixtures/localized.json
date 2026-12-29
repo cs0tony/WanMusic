@@ -1,0 +1,12 @@
+{
+  "id": "localized", "name": "Localized Source", "version": "1.0.0",
+  "playback": "stream", "permissions": {},
+  "navigation": [
+    {"title": "Daily picks", "page": "daily", "icon": "calendar"},
+    {"builtin": "home"}
+  ],
+  "settings": [
+    {"key": "mode", "label": "Mode", "type": "select",
+     "options": [{"value": "auto", "label": "Automatic"}]}
+  ]
+}

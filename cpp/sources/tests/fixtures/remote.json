@@ -1,0 +1,4 @@
+{
+  "id": "remote", "name": "Remote", "main": "index.js", "playback": "remote",
+  "permissions": {}
+}

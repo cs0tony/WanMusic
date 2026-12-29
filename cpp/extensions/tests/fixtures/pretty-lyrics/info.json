@@ -1,0 +1,9 @@
+{
+  "apiVersion": 1,
+  "type": "lyrics",
+  "name": "Pretty 歌词",
+  "author": "WanMusic test",
+  "version": "2.0.0",
+  "description": "fixture: QML 歌词扩展只作目录与安装承载，守护进程不执行",
+  "entry": "pretty.qml"
+}

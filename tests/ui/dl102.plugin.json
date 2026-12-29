@@ -1,0 +1,4 @@
+{
+  "id": "aurora-radio", "name": "DL102", "version": "1.0.0",
+  "main": "index.js", "permissions": {}, "navigation": [{ "builtin": "home" }]
+}

@@ -1,0 +1,4 @@
+{
+  "id": "basic", "name": "Basic", "main": "index.js", "playback": "stream",
+  "permissions": {"network": ["signin.example"]}
+}

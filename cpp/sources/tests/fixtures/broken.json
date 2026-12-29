@@ -1,0 +1,4 @@
+{
+  "id": "broken", "name": "Broken", "main": "index.js", "playback": "stream",
+  "permissions": {}
+}

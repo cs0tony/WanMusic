@@ -1,0 +1,23 @@
+{
+  "id": "aurora-radio",
+  "name": "极光电台",
+  "version": "1.2.0",
+  "main": "index.js",
+  "playback": "stream",
+  "permissions": {},
+  "settings": [
+    {"key":"region","label":"区域","type":"select","options":[{"label":"全部","value":""},{"label":"北区","value":"north"}]},
+    {"key":"order","label":"顺序","type":"select","options":[{"label":"默认","value":""},{"label":"最新","value":"newest"}]}
+  ],
+  "navigation": [
+    {"builtin":"home"},
+    {"page":"daily","title":"每日推荐","icon":"calendar"},
+    {"page":"discover","title":"发现音乐","icon":"note"},
+    {"page":"charts","title":"排行榜","icon":"chart"},
+    {"page":"audiobooks","title":"有声书","icon":"podcast"},
+    {"builtin":"stations","title":"私人FM"},
+    {"builtin":"liked"},
+    {"page":"recent","title":"最近播放","icon":"star"},
+    {"page":"cloud","title":"音乐云盘","icon":"cloud"}
+  ]
+}

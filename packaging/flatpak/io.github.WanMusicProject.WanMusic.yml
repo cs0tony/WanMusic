@@ -1,0 +1,36 @@
+# Modified for WanMusic.
+# Local builder manifest. The selected checkout supplies the source.
+app-id: io.github.WanMusicProject.WanMusic
+runtime: org.kde.Platform
+runtime-version: '6.11'
+sdk: org.kde.Sdk
+command: WanMusic
+
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --device=dri
+  - --filesystem=xdg-music:ro
+  - --filesystem=xdg-download
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.kde.StatusNotifierWatcher
+
+modules:
+  - name: wanmusic
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DWANMUSIC_ENABLE_LTO=OFF
+      - -DWANMUSIC_QML_LINT=OFF
+      - -DWANMUSIC_FFMPEG_USE_QT=OFF
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - .git
+          - .codegraph
+          - build
+          - dist

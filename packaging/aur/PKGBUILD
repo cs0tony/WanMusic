@@ -1,0 +1,53 @@
+# Modified for WanMusic.
+# WanMusic VCS recipe. Confirm the source origin before submitting to AUR.
+pkgname=wanmusic-git
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="A desktop music player built with Qt Widgets"
+arch=('x86_64' 'aarch64')
+url="${WANMUSIC_SOURCE_URL:?Provide the WanMusic repository URL without .git}"
+license=('Apache-2.0')
+depends=(
+    'qt6-base'
+    'qt6-declarative'
+    'qt6-multimedia'
+    'qt6-shadertools'
+    'qt6-5compat'
+    'qt6-svg'
+    'qt6-wayland'
+    'zlib'
+    'openssl'
+    'ffmpeg'
+    'hicolor-icon-theme'
+)
+makedepends=('cmake' 'ninja' 'git' 'pkgconf')
+provides=('wanmusic')
+conflicts=('wanmusic' 'wanmusic-bin')
+source=("WanMusic::git+${url}.git")
+sha256sums=('SKIP')
+
+pkgver() {
+    cd "${srcdir}/WanMusic"
+    set -o pipefail
+    git describe --long --tags --abbrev=7 2>/dev/null \
+        | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g' \
+        || printf '0.1.0.r%s.g%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+}
+
+build() {
+    cd "${srcdir}/WanMusic"
+    # CMAKE_BUILD_TYPE=None：使用 makepkg 导出的 CXXFLAGS（-O2 等）
+    cmake -B build -S . -G Ninja \
+        -DCMAKE_BUILD_TYPE=None \
+        -DCMAKE_INSTALL_PREFIX=/usr \
+        -DBUILD_TESTING=OFF -DWANMUSIC_ENABLE_UI_TESTS=OFF \
+        -DWANMUSIC_ENABLE_LTO=OFF \
+        -DWANMUSIC_QML_LINT=OFF
+    cmake --build build --parallel
+}
+
+package() {
+    cd "${srcdir}/WanMusic"
+    DESTDIR="$pkgdir" cmake --install build
+    mv "$pkgdir/usr/share/licenses/wanmusic" "$pkgdir/usr/share/licenses/$pkgname"
+}

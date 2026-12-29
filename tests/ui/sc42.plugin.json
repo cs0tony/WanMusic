@@ -1,0 +1,20 @@
+{
+  "id": "aurora-radio",
+  "name": "SC42",
+  "version": "1.0.0",
+  "main": "index.js",
+  "playback": "stream",
+  "settings": [
+    {"key": "plain", "label": "Plain"},
+    {"key": "secret", "label": "Secret", "type": "password"},
+    {"key": "enabled", "label": "Enabled", "type": "boolean"},
+    {"key": "legacy", "label": "Legacy", "type": "select", "options": [{"label": "A", "value": "a"}]},
+    {"key": "blank", "label": "Blank", "type": "select", "options": [{"label": "B", "value": "b"}]},
+    {"key": "oldBool", "label": "Old bool", "type": "boolean"},
+    {"key": "unknown", "label": "Unknown", "type": "future-type"},
+    {"key": "empty", "label": "Empty", "type": "select"},
+    {"key": "unlabeled", "label": "No label", "type": "select", "options": [{"value": "a"}]},
+    {"key": "repeat", "label": "Repeated label", "type": "select", "options": [{"label": "A", "value": ""}, {"label": "A", "value": "b"}]},
+    {"key": "repeatValue", "label": "Repeated value", "type": "select", "options": [{"label": "A", "value": "a"}, {"label": "B", "value": "a"}]}
+  ]
+}

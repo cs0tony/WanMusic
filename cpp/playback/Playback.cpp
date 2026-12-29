@@ -1,0 +1,2303 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 QueMusic Contributors
+// Modified for WanMusic.
+
+#include "Playback.h"
+#include "LocalLyricsReader.h"
+#include "MediaIdentity.h"
+
+#include "AppSettings.h"
+#include "Config.h"
+#include "MusicApiService.h"
+#include "daemon/ProcessMode.h"
+#include "proxy/PlaybackRemote.h"
+#include "sources/SourceRemote.h"
+#include "sources/SourceSession.h"
+#include "sources/SourceSessionManager.h"
+#include "sources/SourceStream.h"
+#include "webdav/WebDavCache.h"
+#include "webdav/WebDavStore.h"
+
+#include <QCborValue>
+#include <QCoreApplication>
+#include <QDateTime>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QMetaObject>
+#include <QQmlEngine>
+#include <QSet>
+
+namespace {
+
+QString localFile(const QString &path)
+{
+    if (path.startsWith(QLatin1String("file://"), Qt::CaseInsensitive)) {
+        const QUrl url(path);
+        if (url.isLocalFile())
+            return url.toLocalFile();
+    }
+    return path;
+}
+
+// The local metadata reader also handles cached WebDAV files. Its request
+// path is checked by the caller. The queue key remains the original URL.
+void rememberCover(QueueModel &queue, QueueTrack &current, const QString &cover)
+{
+    if (cover.isEmpty() || current.path.isEmpty() || cover.endsWith("/rainbowMusicIcon.jpg"))
+        return;
+    const int row = queue.playListIndex();
+    const auto item = queue.trackAt(row);
+    if (item.source != current.source || item.path != current.path)
+        return;
+    current.cover = cover;
+    queue.updateCover(row, cover);
+}
+
+
+constexpr int kStreamStartTimeoutMs = 15000;   // 在线缓存起播看门狗：这么久还没进展就回退直连
+
+// remote 会话轮询节奏（契约：注入既有 positionTick 通道、节流沿用 tick 节奏）：
+// 与 PlaybackRpcHandler 的 kPositionTickIntervalMs 同为 250ms，单一并行定时器，
+// 不另起更快的轮询风暴；设备列表按 ticks 计数低频随行刷新
+constexpr int kRemotePollIntervalMs = 250;
+constexpr int kRemoteDevicePollTicks = 20;
+// remote 播完判定余量：停在末尾 300ms 内视为曲目已尽（行进出队照常的驱动点）
+constexpr qint64 kRemoteFinishSlackMs = 300;
+
+}
+
+Playback::Playback(QObject *parent)
+    : QObject(parent)
+{
+    Config *config = Config::instance();
+    m_volume = qBound(0.0, config->musicVolume(), 1.0);
+    m_muted = config->muted();
+    m_cycle = qBound(0, config->cycleIndex(), 3);
+    m_volumeStepPercent = qBound(1, config->volumeStep(), 50);
+
+    m_cover = new CoverHelper(this);
+    QQmlEngine::setObjectOwnership(m_cover, QQmlEngine::CppOwnership);
+    if (!config->cacheUrl().isEmpty())
+        m_cover->setCacheDir(config->cacheUrl());
+    connect(config, &Config::cacheUrlChanged, this, [this, config] {
+        m_cover->setCacheDir(config->cacheUrl());
+    });
+    connect(&m_queue, &QueueModel::countChanged, this, &Playback::countChanged);
+
+    if (isUiClient()) {
+        connect(&m_engine, &AudioEngine::loadedChanged, this, [this] {
+            const bool loaded = m_engine.loaded();
+            const bool loading = m_inplay && !loaded;
+            if (m_remoteLoaded != loaded || m_remoteLoading != loading) {
+                m_remoteLoaded = loaded;
+                m_remoteLoading = loading;
+                emit isLoadedChanged();
+            }
+        });
+        m_remote = new PlaybackRemote(this, this);
+        return;
+    }
+
+    m_fadeEnabled = config->fadeEnabled();
+    m_fadeMs = qBound(0, config->fadeMs(), 2000);
+    m_shuffleAvoid = qMax(0, config->shuffleAvoid());
+    m_historyLimit = qMax(20, config->historyLimit());
+
+    m_history.setLimit(m_historyLimit);
+    m_history.load();
+    m_cursor.setTracks(m_queue.tracks());
+    m_cursor.setCycle(m_cycle);
+    m_cursor.setAvoid(m_shuffleAvoid);
+    m_engine.setVolume(outVolume());
+
+    connect(config, &Config::musicVolumeChanged, this, [this, config] {
+        const qreal volume = qBound(0.0, config->musicVolume(), 1.0);
+        if (qFuzzyCompare(m_volume, volume))
+            return;
+        m_volume = volume;
+        updateVolume();
+        emit volumeChanged();
+    });
+    connect(config, &Config::mutedChanged, this, [this, config] {
+        if (m_muted == config->muted())
+            return;
+        m_muted = config->muted();
+        updateVolume();
+        emit mutedChanged();
+        emit volumeChanged();
+    });
+    connect(config, &Config::cycleIndexChanged, this, [this, config] {
+        const int cycle = qBound(0, config->cycleIndex(), 3);
+        if (m_cycle == cycle)
+            return;
+        m_cycle = cycle;
+        m_cursor.setCycle(cycle);
+        emit cycleIndexChanged();
+        prepareNext();
+    });
+    connect(config, &Config::volumeStepChanged, this, [this, config] {
+        const int step = qBound(1, config->volumeStep(), 50);
+        if (m_volumeStepPercent == step)
+            return;
+        m_volumeStepPercent = step;
+        emit volumeStepChanged();
+    });
+    connect(config, &Config::fadeEnabledChanged, this, [this, config] {
+        m_fadeEnabled = config->fadeEnabled();
+    });
+    connect(config, &Config::fadeMsChanged, this, [this, config] {
+        m_fadeMs = qBound(0, config->fadeMs(), 2000);
+    });
+    connect(config, &Config::shuffleAvoidChanged, this, [this, config] {
+        m_shuffleAvoid = qMax(0, config->shuffleAvoid());
+        m_cursor.setAvoid(m_shuffleAvoid);
+    });
+    connect(config, &Config::historyLimitChanged, this, [this, config] {
+        m_historyLimit = qMax(20, config->historyLimit());
+        m_history.setLimit(m_historyLimit);
+    });
+
+    // 在线流缓存：目录/上限跟随 Config；开关是否生效由各起播路径即时读取
+    // （中途关闭不打断当前曲目，下一源起走直连）
+    m_streamCache = new StreamCacheManager(this);
+    m_streamCache->setCacheDir(config->streamCacheDir());
+    connect(config, &Config::streamCacheDirChanged, this, [this, config] {
+        m_streamCache->setCacheDir(config->streamCacheDir());
+    });
+    const auto syncCacheLimit = [this, config] {
+        // 关闭缓存时保留现有文件，即使重新启动或调整上限也不触发淘汰。
+        const qint64 mb = config->streamCacheEnabled() ? config->streamCacheLimitMb() : 0;
+        m_streamCache->setLimitBytes(mb * 1024 * 1024);
+    };
+    syncCacheLimit();
+    connect(config, &Config::streamCacheLimitMbChanged, this, syncCacheLimit);
+    connect(config, &Config::streamCacheEnabledChanged, this, syncCacheLimit);
+
+    // 起播看门狗：缓存会话迟迟不就绪（网络卡死、探测失败后没有进展）就回退直连，
+    // 不能让界面停在加载态。每次有下载进展就续期，下载完整文件较慢时不会误触发
+    m_streamStartTimer.setSingleShot(true);
+    m_streamStartTimer.setInterval(kStreamStartTimeoutMs);
+    connect(&m_streamStartTimer, &QTimer::timeout, this, [this] {
+        if (!m_streamSession || m_streamSessionStarted)
+            return;
+        qWarning() << "[playback] 在线缓存起播超时，回退直连";
+        fallbackFromStreamSession();
+    });
+
+    // remote 会话轮询：单一并行定时器，节奏与 positionTick 一致
+    m_remotePollTimer.setInterval(kRemotePollIntervalMs);
+    m_remotePollTimer.setTimerType(Qt::CoarseTimer);
+    connect(&m_remotePollTimer, &QTimer::timeout, this, &Playback::pollRemoteState);
+
+    connect(m_cover, &CoverHelper::localCoverReady, this, &Playback::onLocalCoverReady);
+
+    connect(&m_queue, &QueueModel::contentsChanged, this, &Playback::onQueueChanged);
+    connect(&m_engine, &AudioEngine::mediaStatusChanged, this, &Playback::onEngineMediaStatusChanged);
+    connect(&m_engine, &AudioEngine::positionChanged, this, &Playback::onEnginePositionChanged);
+    connect(&m_engine, &AudioEngine::errorOccurred, this, &Playback::onEngineError);
+    connect(&m_engine, &AudioEngine::sourceChanged, this, &Playback::clearAb);
+    connect(&m_engine, &AudioEngine::metaDataChanged, this, &Playback::onEngineMetaDataChanged);
+    connect(&m_engine, &AudioEngine::loadedChanged, this, &Playback::isLoadedChanged);
+
+    m_engine.setTrackAdvancedCallback([this] { onTrackAdvanced(); });
+    QTimer::singleShot(0, this, &Playback::loadQueue);
+
+    m_sleepTimer.setInterval(1000);
+    connect(&m_sleepTimer, &QTimer::timeout, this, [this] {
+        if (m_sleepMode != 1 || m_sleepRemain <= 0)
+            return;
+        if (--m_sleepRemain <= 0)
+            sleepEnd();
+        else
+            emit sleepChanged();
+    });
+    m_pauseTimer.setSingleShot(true);
+    connect(&m_pauseTimer, &QTimer::timeout, this, [this] {
+        if (!m_inplay)
+            m_engine.pause();
+    });
+    m_saveTimer.setSingleShot(true);
+    m_saveTimer.setInterval(2000);
+    connect(&m_saveTimer, &QTimer::timeout, &m_history, &PlaybackHistory::save);
+
+    bindApi();
+}
+
+Playback::~Playback()
+{
+    if (s_instance == this)
+        s_instance = nullptr;
+    if (isUiClient())
+        return;
+    releaseStreamSession();
+    saveQueue();
+    m_engine.stop();
+    m_engine.setTrackAdvancedCallback({});
+    m_history.save();
+    AppSettings::sync();
+}
+
+Playback *Playback::create(QQmlEngine *, QJSEngine *)
+{
+    if (!s_instance) {
+        s_instance = new Playback(QCoreApplication::instance());
+        QQmlEngine::setObjectOwnership(s_instance, QQmlEngine::CppOwnership);
+    }
+    return s_instance;
+}
+
+void Playback::notifyApiReady(MusicApiService *api)
+{
+    Q_UNUSED(api);
+    if (s_instance && !isUiClient())
+        s_instance->bindApi();
+}
+
+void Playback::setSourceManager(SourceSessionManager *manager)
+{
+    if (isUiClient() || m_sourceManager == manager)
+        return;
+    if (m_sourceManager)
+        disconnect(m_sourceManager.data(), nullptr, this, nullptr);
+    m_sourceManager = manager;
+    if (!manager)
+        return;
+
+    // 停用会停止宿主但保留会话，须查启用状态。目录刷新时不要打断本地或 WebDAV。
+    connect(manager, &SourceSessionManager::changed, this, [this] {
+        const int source = m_pluginRemoteActive ? m_pluginRemoteSource : m_current.source;
+        if (source <= 0 || hasSourceSession(source))
+            return;
+        // 启动时恢复了上一首的元数据，尚未请求播放，或已处理过停用。
+        if (!m_pluginRemoteActive && !m_inplay && m_engine.mediaStatus() == AudioEngine::NoMedia)
+            return;
+        ++m_sourceStreamGen;
+        ++m_lyricsGen;
+        m_pauseTimer.stop();
+        m_next = {};
+        m_audioIndex.store(-1, std::memory_order_release);
+        exitSourceRemote();
+        setInplay(false);
+        releaseStreamSession();
+        m_engine.setSourceHeaders({});
+        m_engine.setSource(QUrl());
+        emit warned(QStringLiteral("播放来源已停用"), 2);
+    });
+}
+
+bool Playback::hasSourceSession(int source) const
+{
+    return !m_sourceManager.isNull() && source > 0 && m_sourceManager->isEnabled(source);
+}
+
+void Playback::bindWebDav()
+{
+    auto *cache = WebDavCache::instance();
+    if (!cache)
+        cache = WebDavCache::create(nullptr, nullptr);
+    if (cache && !m_webDavBound) {
+        connect(cache, &WebDavCache::cached, this, &Playback::onWebDavCached);
+        m_webDavBound = true;
+    }
+    if (!WebDavStore::instance())
+        WebDavStore::create(nullptr, nullptr);
+}
+
+void Playback::bindApi()
+{
+    auto *api = MusicApiService::instance();
+    if (api == m_api)
+        return;
+    if (m_api)
+        disconnect(m_api, nullptr, this, nullptr);
+    m_api = api;
+    if (!api)
+        return;
+    connect(api, &MusicApiService::localMetadataReady, this, &Playback::onLocalMetadataReady);
+    connect(api, &MusicApiService::localLyricsReady, this, &Playback::onLocalLyricsReady);
+    connect(api, &MusicApiService::localLyricsFailed, this, &Playback::onLocalLyricsFailed);
+    connect(api, &MusicApiService::warned, this, &Playback::warned);
+}
+
+void Playback::setVolume(qreal value)
+{
+    const qreal clamped = qBound(0.0, value, 1.0);
+    if (qFuzzyCompare(m_volume, clamped))
+        return;
+    m_volume = clamped;
+    if (m_remote) {
+        emit volumeChanged();
+        m_remote->setVolume(clamped);
+        return;
+    }
+    if (m_pluginRemoteActive) {
+        // remote 活动期：音量直达会话（0..100），不进本地引擎也不写 Config
+        emit volumeChanged();
+        remoteVolume(int(qRound(clamped * 100.0)));
+        return;
+    }
+    updateVolume();
+    Config::instance()->set_musicVolume(m_volume);
+    emit volumeChanged();
+}
+
+void Playback::updateVolume()
+{
+    m_engine.setVolume(outVolume());
+}
+
+void Playback::stepVolume(qreal delta)
+{
+    if (m_remote) {
+        const qreal clamped = qBound(0.0, m_volume + delta, 1.0);
+        if (!qFuzzyCompare(m_volume, clamped)) {
+            m_volume = clamped;
+            emit volumeChanged();
+        }
+        m_remote->stepVolume(delta);
+        return;
+    }
+    setVolume(m_volume + delta);   // remote 活动期 setVolume 内部路由进会话
+}
+
+void Playback::setMuted(bool muted)
+{
+    if (m_muted == muted)
+        return;
+    m_muted = muted;
+    if (m_remote) {
+        emit mutedChanged();
+        emit volumeChanged();
+        m_remote->setMuted(muted);
+        return;
+    }
+    updateVolume();
+    Config::instance()->set_muted(m_muted);
+    emit mutedChanged();
+    emit volumeChanged();
+}
+
+void Playback::toggleMute()
+{
+    if (m_remote) {
+        m_muted = !m_muted;
+        emit mutedChanged();
+        emit volumeChanged();
+        m_remote->toggleMute();
+        return;
+    }
+    setMuted(!m_muted);
+}
+
+void Playback::playIndex(int index)
+{
+    if (m_remote) {
+        m_remote->playIndex(index);
+        return;
+    }
+    if (index < 0 || index >= m_queue.count())
+        return;
+    // 保留不可用的队列行，跳过时不能把曲目 ID 当作本地文件。
+    QSet<int> skipped;
+    while (index >= 0 && index < m_queue.count()) {
+        const auto source = m_queue.trackAt(index).source;
+        if (source == -1 || source == kSourceWebDav() || hasSourceSession(source))
+            break;
+        if (skipped.contains(index)) { index = -1; break; }
+        skipped.insert(index);
+        m_cursor.setIndex(index);
+        index = m_cursor.takeManual(m_cycle == 2);
+    }
+    if (index < 0 || index >= m_queue.count()) {
+        setInplay(false);
+        releaseStreamSession();
+        m_engine.setSource(QUrl());
+        emit warned("队列中没有可用的播放来源",2);
+        return;
+    }
+    const QueueTrack track = m_queue.trackAt(index);
+    if (track.path.isEmpty())
+        return;
+    // 切歌：归还上一在线源的缓存会话并清掉引擎里的一次性流提示
+    releaseStreamSession();
+    m_pauseTimer.stop();
+    setInplay(true);
+    m_current = track;
+    m_queue.setPlayListIndex(index);
+    m_cursor.setIndex(index);
+    m_cursor.note(index);
+    m_audioIndex.store(index, std::memory_order_release);
+    setMusicTitle(track.name);
+    setMusicArtist(track.artist);
+    setMusicHash(track.path);
+    setMusicSource(track.source);
+    setLocalLyricsRequestPath(track.source < 0 ? localFile(track.path) : QString());
+    m_engine.setNoTitle(track.name);
+    m_jsonCover.clear();
+    m_next = {};
+
+    // remote 源行在 openSourceStream 之前截走；切到非 remote 行
+    // 先退出 remote 模式，快照的 remote 标志翻回 false
+    if (!isRemoteSource(track.source))
+        exitSourceRemote();
+
+    if (track.source < 0) {
+        openLocal(track, track.path);
+    } else if (track.source == kSourceWebDav()) {
+        openWebDav(track);
+    } else if (isRemoteSource(track.source)) {
+        openSourceRemote(track);
+    } else {
+        openSourceStream(track);
+    }
+}
+
+void Playback::openLocal(const QueueTrack &track, const QString &localPath)
+{
+    if (localPath.isEmpty())
+        return;
+    const QString path = localFile(localPath);
+    if (m_api) {
+        m_api->setLyricsData({});
+        m_api->setLyricsTranslate({});
+    }
+    setLocalLyricsRequestPath(path);
+    // 列表里已提取过的封面直接复用，避免等异步元数据才有图
+    const QString cachedCover = track.cover.isEmpty() ? m_cover->cachedCover(path) : track.cover;
+    rememberCover(m_queue, m_current, cachedCover);
+    m_engine.setUrlStr(cachedCover.isEmpty()
+                           ? QStringLiteral("qrc:/WanMusic/resources/app/rainbowMusicIcon.jpg")
+                           : cachedCover);
+    m_engine.playSource(QUrl::fromLocalFile(path), {}, m_fadeEnabled ? m_fadeMs : 0);
+    if (m_api)
+        m_api->readLocalMetadataAsync(path);
+    recordHistory();
+    prepareNext();
+}
+
+void Playback::openWebDav(const QueueTrack &track)
+{
+    if (track.path.isEmpty())
+        return;
+    bindWebDav();
+    if (m_api) {
+        m_api->setLyricsData({});
+        m_api->setLyricsTranslate({});
+    }
+    const QString cached = WebDavCache::cachedAudioFor(track.path);
+    if (!cached.isEmpty()) {
+        setLocalLyricsRequestPath(cached);
+        m_engine.setUrlStr(track.cover.isEmpty() ? QStringLiteral("qrc:/WanMusic/resources/app/rainbowMusicIcon.jpg")
+                                                : track.cover);
+        m_engine.playSource(QUrl::fromLocalFile(cached), {}, m_fadeEnabled ? m_fadeMs : 0);
+        if (m_api)
+            m_api->readLocalMetadataAsync(cached);
+        recordHistory();
+        prepareNext();
+        return;
+    }
+
+    auto *store = WebDavStore::instance();
+    auto *cache = WebDavCache::instance();
+    const QString auth = store ? store->authHeaderOfUrl(track.path) : QString();
+    QString lyricsUrl;
+    QString coverUrl;
+    if (store) {
+        const QVariantMap sidecars = store->sidecarsOf(track.path);
+        lyricsUrl = sidecars.value(QStringLiteral("lyricsUrl")).toString();
+        coverUrl = sidecars.value(QStringLiteral("coverUrl")).toString();
+    }
+
+    setLocalLyricsRequestPath(QString());
+    if (!track.cover.isEmpty())
+        coverUrl = track.cover;
+    m_engine.setUrlStr(coverUrl.isEmpty()
+                           ? QStringLiteral("qrc:/WanMusic/resources/app/rainbowMusicIcon.jpg")
+                           : coverUrl);
+    const QVariantMap headers = auth.isEmpty()
+        ? QVariantMap()
+        : QVariantMap{{QStringLiteral("Authorization"), auth}};
+    // 开着在线缓存：经流缓存起播，失败自动回退等价的直连 http 播放（WebDAV 地址稳定，
+    // 直接以 URL 做缓存键）。缓存就绪是异步的，旧歌必须立刻进加载态，否则等待期间它会一直放下去
+    if (streamCacheActive()) {
+        const QString url = track.path;
+        m_engine.beginLoading();
+        openStreamSession(QUrl(track.path), headers, QString(),
+                          [this, url, auth, lyricsUrl, coverUrl](const QUrl &source, const QVariantMap &h) {
+                              m_engine.setSourceHeaders(h);
+                              if (!source.isLocalFile()) {
+                                  // 回退了直连：音频照旧交给 WebDAV 自己的后台缓存落地
+                                  adoptWebDavAudio(url, QString(), auth, lyricsUrl, coverUrl);
+                              }
+                              // 等缓存就绪期间按了暂停：只加载不起播
+                              if (!m_inplay) {
+                                  m_engine.setSource(source);
+                                  if (!m_pauseTimer.isActive())
+                                      m_engine.pause();
+                                  return;
+                              }
+                              m_pauseTimer.stop();
+                              setInplay(true);
+                              m_engine.playSource(source, h, m_fadeEnabled ? m_fadeMs : 0);
+                          });
+        // 流缓存把音频下完后收编进 WebDAV 自己的缓存：同一首歌不再下载第二遍，
+        // 歌词/封面仍由它取，之后这首歌与"后台下载落地"完全一致
+        if (m_streamSession) {
+            const int gen = m_streamSessionGen;
+            const QPointer<StreamCacheSession> guard = m_streamSession;
+            connect(guard.data(), &StreamCacheSession::completed, this, [this, gen, url, guard, auth,
+                                                                        lyricsUrl, coverUrl] {
+                if (!isCurrentStreamSession(gen, url, guard))
+                    return;
+                adoptWebDavAudio(url, guard->localPath(), auth, lyricsUrl, coverUrl);
+            });
+        }
+        recordHistory();
+        prepareNext();
+        return;
+    }
+    if (cache)
+        cache->cache(track.path, auth, lyricsUrl, coverUrl);
+    m_engine.playSource(QUrl(track.path), headers, m_fadeEnabled ? m_fadeMs : 0);
+    recordHistory();
+    prepareNext();
+}
+
+// WebDAV 音频落地：audioPath 非空 = 在线音乐缓存已经下完，直接收编（不联网）；
+// 为空 = 走的是直连播放，交给后台缓存去下
+void Playback::adoptWebDavAudio(const QString &url, const QString &audioPath, const QString &auth,
+                                const QString &lyricsUrl, const QString &coverUrl)
+{
+    auto *cache = WebDavCache::instance();
+    if (!cache)
+        return;
+    if (!audioPath.isEmpty())
+        cache->adoptAudio(url, audioPath, auth, lyricsUrl, coverUrl);
+    else
+        cache->cache(url, auth, lyricsUrl, coverUrl);
+}
+
+// —— 音源插件会话的播放路径 ——
+
+// 完整缓存可离线播放。否则 request("stream",{id,quality}) 取新描述符。
+// 会话在 90 秒闲置后会自行停，request 内部会先唤醒宿主。
+void Playback::openSourceStream(const QueueTrack &track, bool retryOnline)
+{
+    SourceSession *session = hasSourceSession(track.source) ? m_sourceManager->session(track.source) : nullptr;
+    if (!session) {
+        // 会话在切歌间隙被卸载/停用：按 unavailable 的 failover 语义处理
+        onSourceStreamError(track, QStringLiteral("unavailable"),
+                            QStringLiteral("the source is not enabled"));
+        return;
+    }
+    if (m_api) {
+        m_api->setLyricsData({});
+        m_api->setLyricsTranslate({});
+    }
+    // 会话歌词：request("lyrics",{id}) → 转换成歌词快照；
+    // 失败/缺失维持空歌词，不报错不打断播放
+    requestSessionLyrics(track);
+    m_engine.clearNextSource();
+    m_engine.setSourceHeaders({});
+    // stream 描述符不带封面，沿用列表元数据。
+    m_engine.setUrlStr(track.cover.isEmpty() ? QStringLiteral("qrc:/WanMusic/resources/app/rainbowMusicIcon.jpg") : track.cover);
+    m_engine.beginLoading();
+    const int gen = ++m_sourceStreamGen;
+    const int requested = Config::instance()->soundQuality();
+    if (!retryOnline && streamCacheActive() && !isRemoteSource(track.source)) {
+        const auto hit = m_streamCache->findSong(track.source, track.path, requested);
+        if (!hit.path.isEmpty()) {
+            adoptSourceStream(track, hit.descriptor(), &hit);
+            return;
+        }
+    }
+    const QString quality = SourceStream::qualityName(requested);
+    session->request(QStringLiteral("stream"),
+                     QVariantMap{{QStringLiteral("id"), track.path},
+                                 {QStringLiteral("quality"), quality}},
+                     0,
+                     [this, gen, track, requested, retryOnline](const QString &code,
+                                        const QString &message, const QVariant &value) {
+        // 应答到达时已切歌 / 已有更新的请求：过期丢弃
+        if (gen != m_sourceStreamGen || m_current.source != track.source
+            || m_current.path != track.path)
+            return;
+        if (!code.isEmpty()) {
+            onSourceStreamError(track, code, message);
+            return;
+        }
+        if (!hasSourceSession(track.source)) {
+            onSourceStreamError(track, QStringLiteral("unavailable"), QStringLiteral("the source is not enabled"));
+            return;
+        }
+        const auto descriptor = SourceStream::parse(value);
+        const auto song = CachedSong::fromStream(descriptor, requested);
+        const bool useCache = !retryOnline && streamCacheActive() && !isRemoteSource(track.source);
+        adoptSourceStream(track, descriptor, useCache ? &song : nullptr);
+    });
+}
+
+// 描述符落地（契约）：headers → 引擎与流缓存；gain/peak → 引擎逐流增益；
+// size → 解码器总字节数提示（仅直连路径：缓存路径的提示由缓存会话自己给）。
+void Playback::adoptSourceStream(const QueueTrack &track, const SourceStream::Descriptor &descriptor,
+                                 const CachedSong *song)
+{
+    if (!descriptor.usable()) {
+        // 字段缺失容忍到头：没有 url 就无从播放，按 unavailable 走 failover
+        onSourceStreamError(track, QStringLiteral("unavailable"),
+                            QStringLiteral("the stream descriptor has no url"));
+        return;
+    }
+    const QUrl url(descriptor.url);
+    // 等待描述符或缓存期间，用户可能已经暂停。
+    const auto startSource = [this, descriptor](const QUrl &source, const QVariantMap &headers) {
+        m_engine.setSourceHeaders(headers);
+        if (!m_inplay) {
+            m_engine.setSource(source);
+            if (!m_pauseTimer.isActive())
+                m_engine.pause();
+            return;
+        }
+        m_pauseTimer.stop();
+        setInplay(true);
+        m_engine.playSource(source, headers, m_fadeEnabled ? m_fadeMs : 0);
+        // 流增益属于刚 setSource 的新源（setSource 已清旧值），起播动作完成后再落
+        if (descriptor.hasGain || descriptor.hasPeak)
+            m_engine.setStreamGain(descriptor.gain, descriptor.peak);
+    };
+    if (song && (!song->path.isEmpty() || url.scheme() == "http" || url.scheme() == "https")) {
+        openStreamSession(url, descriptor.headers,
+                          SourceStream::cacheKey(track.source, track.path, song->quality),
+                          startSource, song);
+    } else {
+        // 直连（缓存关闭 / 非 http 地址）：size 提示下次 setSource 消费，
+        // 供按文件大小估时长的格式用（FfmpegDecoder::setExpectedTotalBytes 路径）
+        m_engine.setStreamingHints(0, descriptor.size, {});
+        startSource(url, descriptor.headers);
+    }
+    recordHistory();
+    prepareNext();
+}
+
+// 契约错误映射：signIn/setup 交 UI 引导（信号带 source id，播放停住不跳曲）；
+// unsupported 只上报不跳曲；unavailable 与未知码沿用既有 failover 自动跳过。
+void Playback::onSourceStreamError(const QueueTrack &track, const QString &code,
+                                   const QString &message)
+{
+    const QString sourceId = m_sourceManager ? m_sourceManager->idFor(track.source) : QString();
+    emit sourceStreamError(track.source, sourceId, code, message);
+    releaseStreamSession();
+    m_engine.setSource(QUrl());
+    m_next = {};
+    switch (SourceStream::actionFor(code)) {
+    case SourceStream::ErrorAction::SignIn:
+        setInplay(false);
+        emit warned(QStringLiteral("该音源需要登录后才能播放，请在音源页登录"), 2);
+        return;
+    case SourceStream::ErrorAction::Setup:
+        setInplay(false);
+        emit warned(QStringLiteral("该音源需要先完成设置才能播放"), 2);
+        return;
+    case SourceStream::ErrorAction::Unsupported:
+        // 该源不支持 stream：不 failover（跳到下一曲只会逐首失败），留在原地
+        setInplay(false);
+        emit warned(QStringLiteral("该音源不支持播放此曲目"), 0);
+        return;
+    case SourceStream::ErrorAction::Failover:
+        break;
+    }
+    // 自动跳过连续失败的曲目，达到上限后停止。
+    if (!m_inplay)
+        return;
+    setInplay(false);
+    if (m_queue.count() < 2 || m_autoSkipCount >= 5)
+        return;
+    ++m_autoSkipCount;
+    const int index = m_cursor.takeManual(m_cycle == 2);
+    if (index >= 0)
+        playIndex(index);
+}
+
+// —— 音源插件 remote 会话的播放路径 ——
+
+// 来源句柄命中 playback=="remote" 的宿主会话：起播 remotePlay(ids,start,position)，
+// 控制命令直达会话，状态靠轮询 remoteState 注入快照与 positionTick 既有通道。
+// 行进/出队照常：remote 端在其列表内自行连播（轮询 trackId 变化收编），
+// 列表播完由轮询的"停在末尾"驱动游标切下一行。
+void Playback::openSourceRemote(const QueueTrack &track)
+{
+    SourceSession *session = m_sourceManager ? m_sourceManager->session(track.source) : nullptr;
+    if (!session) {
+        // 会话在切歌间隙被卸载/停用：按 unavailable 的 failover 语义处理
+        onSourceStreamError(track, QStringLiteral("unavailable"),
+                            QStringLiteral("the source is not enabled"));
+        return;
+    }
+    m_pluginRemoteActive = true;
+    m_pluginRemoteSource = track.source;
+    ++m_remoteGen;
+    m_remoteState = {};
+    m_remoteDevices.clear();
+    m_remoteDeviceTick = 0;
+    m_lastRemoteTrackId = track.path;
+    // remote 活动期本地 DSP/音量路径不参与：引擎就地停住不出声；占位封面防残留
+    m_engine.clearNextSource();
+    m_engine.setSourceHeaders({});
+    m_engine.setSource(QUrl());
+    m_engine.setUrlStr(track.cover.isEmpty() ? QStringLiteral("qrc:/WanMusic/resources/app/rainbowMusicIcon.jpg") : track.cover);
+
+    // 从当前行起收集同一来源的连续行 → 会话 remotePlay(ids, start=0, position=0)
+    QStringList ids;
+    for (int i = m_queue.playListIndex(); i < m_queue.count(); ++i) {
+        const QueueTrack row = m_queue.trackAt(i);
+        if (row.source != track.source || row.path.isEmpty())
+            break;
+        ids.append(row.path);
+    }
+    if (ids.isEmpty())
+        ids.append(track.path);
+
+    const int gen = m_remoteGen;
+    const QPointer<Playback> self(this);
+    session->request(QStringLiteral("remotePlay"),
+                     QVariantMap{{QStringLiteral("ids"), ids},
+                                 {QStringLiteral("start"), 0},
+                                 {QStringLiteral("position"), qint64(0)}},
+                     0,
+                     [self, gen, track](const QString &code, const QString &message,
+                                        const QVariant &value) {
+        Q_UNUSED(message);
+        Q_UNUSED(value);
+        if (self.isNull() || gen != self->m_remoteGen)
+            return;   // 应答到达时已切歌/已退出 remote：过期丢弃
+        if (!code.isEmpty()) {
+            // 契约错误映射与 failover 与 stream 路径同路（signIn/setup/unsupported/
+            // unavailable），先翻回本地快照再走既有上报
+            self->exitSourceRemote();
+            self->onSourceStreamError(track, code, message);
+        }
+    });
+    recordHistory();
+    prepareNext();
+    startRemotePolling();
+    requestRemoteDevices();
+    requestSessionLyrics(track);
+}
+
+void Playback::exitSourceRemote()
+{
+    ++m_remoteGen;   // 在途的轮询/命令应答作废
+    m_remotePollTimer.stop();
+    m_remoteDeviceTick = 0;
+    const bool wasActive = m_pluginRemoteActive;
+    m_pluginRemoteActive = false;
+    m_pluginRemoteSource = -1;
+    m_remoteState = {};
+    m_remoteDevices.clear();
+    m_lastRemoteTrackId.clear();
+    if (wasActive)
+        emit remoteStateChanged();   // 快照 remote:false 翻转（UI 据此隐藏 remote 控件）
+}
+
+// UI 的 remote 命令按"活动源"路由：当前 remote 行优先，其次记住的句柄，
+// 最后恰有一个 remote 源时兜底；都没有返回空（命令被忽略并告警）
+SourceSession *Playback::remoteSession() const
+{
+    if (m_sourceManager.isNull())
+        return nullptr;
+    const auto live = [this](int handle) -> SourceSession * {
+        SourceSession *session = hasSourceSession(handle) ? m_sourceManager->session(handle) : nullptr;
+        return session && session->playback() == QLatin1String("remote") ? session : nullptr;
+    };
+    if (auto *session = live(m_pluginRemoteSource))
+        return session;
+    if (auto *session = live(m_source))
+        return session;
+    SourceSession *only = nullptr;
+    for (const auto &id : m_sourceManager->remoteIds()) {
+        if (auto *session = live(m_sourceManager->handleFor(id))) {
+            if (only)
+                return nullptr;
+            only = session;
+        }
+    }
+    return only;
+}
+
+bool Playback::isRemoteSource(int source) const
+{
+    return !m_sourceManager.isNull() && source > 0 && m_sourceManager->isRemote(source);
+}
+
+void Playback::startRemotePolling()
+{
+    if (!m_pluginRemoteActive)
+        return;
+    if (!m_remotePollTimer.isActive())
+        m_remotePollTimer.start();
+}
+
+void Playback::pollRemoteState()
+{
+    if (!m_pluginRemoteActive)
+        return;
+    SourceSession *session = m_sourceManager ? m_sourceManager->session(m_pluginRemoteSource)
+                                             : nullptr;
+    if (!session)
+        return;
+    const int gen = m_remoteGen;
+    const QPointer<Playback> self(this);
+    session->request(QStringLiteral("remoteState"), {}, 0,
+                     [self, gen](const QString &code, const QString &message,
+                                 const QVariant &value) {
+        Q_UNUSED(message);
+        if (self.isNull() || gen != self->m_remoteGen || !self->m_pluginRemoteActive)
+            return;   // 已切歌/已退出：过期应答丢弃
+        if (code.isEmpty())
+            self->applyRemoteState(SourceRemote::parseState(value));
+        // 轮询失败不打断：维持上次状态，下个周期再试（宿主重启由会话自行兜底）
+    });
+    // 设备列表低频随行刷新，其余周期只有 remoteState 一个请求
+    if (++m_remoteDeviceTick >= kRemoteDevicePollTicks) {
+        m_remoteDeviceTick = 0;
+        requestRemoteDevices();
+    }
+}
+
+void Playback::applyRemoteState(const SourceRemote::RemoteState &state)
+{
+    const SourceRemote::RemoteState previous = m_remoteState;
+    m_remoteState = state;
+    if (state.valid) {
+        // inplay 跟随 remote 播放态的翻转（与本地语义一致：inplay==正在播放；
+        // 首个应答前的加载期维持 dispatch 时的 true）
+        if (previous.valid && state.playing != previous.playing)
+            setInplay(state.playing);
+        else if (!previous.valid && state.playing && !m_inplay)
+            setInplay(true);
+        // remote 端自行连播换曲：在队列里收编对应行（标题/歌词/历史照常）
+        if (!state.trackId.isEmpty() && state.trackId != m_lastRemoteTrackId)
+            adoptRemoteTrackId(state.trackId);
+        // 播完行进（出队照常）：没换曲而停在末尾 → 走既有游标切下一行
+        else if (previous.valid && previous.playing && !state.playing
+                 && state.duration > 0 && state.position >= state.duration - kRemoteFinishSlackMs)
+            advanceAfterRemoteFinish();
+    }
+    emit remoteStateChanged();
+}
+
+void Playback::advanceAfterRemoteFinish()
+{
+    const int index = m_cursor.takeManual(m_cycle == 2);
+    if (index >= 0) {
+        playIndex(index);
+        return;
+    }
+    // 队列走到头：remote 停下，按本地播完的语义收尾
+    setInplay(false);
+    exitSourceRemote();
+}
+
+void Playback::adoptRemoteTrackId(const QString &trackId)
+{
+    m_lastRemoteTrackId = trackId;
+    // 从当前行起找 remote 端连播到的行（同来源行内匹配；找不到只记 trackId）
+    int row = -1;
+    const int start = m_queue.playListIndex();
+    for (int i = 0; i < m_queue.count(); ++i) {
+        const int at = start + i < m_queue.count() ? start + i : start + i - m_queue.count();
+        const QueueTrack candidate = m_queue.trackAt(at);
+        if (candidate.source == m_current.source && candidate.path == trackId) {
+            row = at;
+            break;
+        }
+    }
+    if (row >= 0) {
+        const QueueTrack track = m_queue.trackAt(row);
+        m_current = track;
+        m_engine.setUrlStr(track.cover);
+        m_queue.setPlayListIndex(row);
+        m_cursor.setIndex(row);
+        m_cursor.note(row);
+        setMusicTitle(track.name);
+        setMusicArtist(track.artist);
+        setMusicHash(track.path);
+        setMusicSource(track.source);
+        m_engine.setNoTitle(track.name);
+        requestSessionLyrics(track);
+        recordHistory();
+    }
+    // 不在队列里（remote 端播了列表外的 id）：只记 trackId，m_current 留给后续轮询甄别
+}
+
+void Playback::requestRemoteDevices()
+{
+    if (!m_pluginRemoteActive)
+        return;
+    SourceSession *session = m_sourceManager ? m_sourceManager->session(m_pluginRemoteSource)
+                                             : nullptr;
+    if (!session)
+        return;
+    const int gen = m_remoteGen;
+    const QPointer<Playback> self(this);
+    session->request(QStringLiteral("remoteDevices"), {}, 0,
+                     [self, gen](const QString &code, const QString &message,
+                                 const QVariant &value) {
+        Q_UNUSED(message);
+        if (self.isNull() || gen != self->m_remoteGen || !code.isEmpty())
+            return;
+        self->m_remoteDevices = SourceRemote::parseDevices(value);
+        emit self->remoteStateChanged();
+    });
+}
+
+// 会话歌词：音源应答 {lrc, translation, lines[...]} → 既有歌词
+// 快照形状（行 {time,text,info:[{offset,duration,text}]}，翻译列表），经
+// api.lyricsChanged 既有通道到 UI。失败/缺失维持空歌词，不报错不打断播放。
+void Playback::requestSessionLyrics(const QueueTrack &track)
+{
+    SourceSession *session = m_sourceManager ? m_sourceManager->session(track.source) : nullptr;
+    if (!session || track.path.isEmpty())
+        return;
+    const int gen = ++m_lyricsGen;
+    const QPointer<Playback> self(this);
+    session->request(QStringLiteral("lyrics"),
+                     QVariantMap{{QStringLiteral("id"), track.path}}, 0,
+                     [self, gen, track](const QString &code, const QString &message,
+                                        const QVariant &value) {
+        Q_UNUSED(message);
+        if (self.isNull() || gen != self->m_lyricsGen || !code.isEmpty() || !self->m_api)
+            return;
+        // 应答到达时已切歌：过期丢弃（与 stream 描述符同一套甄别）
+        if (self->m_current.source != track.source || self->m_current.path != track.path)
+            return;
+        const auto parsed = SourceLyrics::convert(value, [](const QString &lrc) {
+            const auto fromLrc = LocalLyricsReader::parseLrcWithTranslation(lrc);
+            return SourceLyrics::Parsed{fromLrc.lyrics, fromLrc.translate};
+        });
+        if (parsed.lines.isEmpty())
+            return;   // 没有可用行：维持空歌词
+        self->m_api->setLyricsData(parsed.lines);
+        self->m_api->setLyricsTranslate(parsed.translate);
+    });
+}
+
+// —— UI 侧 playback.remote* 命令的落点（按活动 remote 源路由进会话） ——
+
+void Playback::remotePlay(const QVariantList &ids, int start, qint64 position)
+{
+    SourceSession *session = remoteSession();
+    if (!session || ids.isEmpty()) {
+        emit warned(QStringLiteral("没有可用的 remote 音源"), 2);
+        return;
+    }
+    m_pluginRemoteActive = true;
+    m_pluginRemoteSource = m_sourceManager ? m_sourceManager->handleFor(session->id()) : -1;
+    ++m_remoteGen;
+    m_remoteState = {};
+    m_remoteDevices.clear();
+    m_remoteDeviceTick = 0;
+    m_pauseTimer.stop();
+    // remote 活动期本地引擎不出声（DSP/音量路径不参与），占位封面防残留
+    m_engine.clearNextSource();
+    m_engine.setSourceHeaders({});
+    m_engine.setSource(QUrl());
+    m_engine.setUrlStr(QStringLiteral("qrc:/WanMusic/resources/app/rainbowMusicIcon.jpg"));
+
+    // 尽量与队列对齐：起始 id 命中同来源行就收编该行（标题/历史/歌词照常走既有面）；
+    // 队列里没有就构造最小当前行，remoteState 轮询的 trackId 后续补齐
+    const int clampedStart = qBound(0, start, ids.size() - 1);
+    const QString firstId = ids.at(clampedStart).toString();
+    int row = -1;
+    for (int i = 0; i < m_queue.count(); ++i) {
+        const QueueTrack candidate = m_queue.trackAt(i);
+        if (candidate.source == m_pluginRemoteSource && candidate.path == firstId) {
+            row = i;
+            break;
+        }
+    }
+    if (row >= 0) {
+        const QueueTrack track = m_queue.trackAt(row);
+        m_current = track;
+        m_engine.setUrlStr(track.cover);
+        m_queue.setPlayListIndex(row);
+        m_cursor.setIndex(row);
+        m_cursor.note(row);
+        setMusicTitle(track.name);
+        setMusicArtist(track.artist);
+        setMusicHash(track.path);
+        setMusicSource(track.source);
+        setLocalLyricsRequestPath(QString());
+        m_engine.setNoTitle(track.name);
+    } else {
+        QueueTrack track;
+        track.path = firstId;
+        track.source = m_pluginRemoteSource;
+        m_current = track;
+        m_queue.setPlayListIndex(-1);
+        m_cursor.setIndex(-1);
+        // 队列里没有该行：标题/歌手未知（remoteState 轮询若在队列里找到 trackId 再补齐），
+        // 置空防止 recordHistory 记下上一首的名字
+        setMusicTitle(QString());
+        setMusicArtist(QString());
+        setMusicHash(firstId);
+        setMusicSource(m_pluginRemoteSource);
+        setLocalLyricsRequestPath(QString());
+    }
+    m_lastRemoteTrackId = firstId;
+    setInplay(true);
+
+    const int gen = m_remoteGen;
+    const QPointer<Playback> self(this);
+    const QueueTrack current = m_current;
+    session->request(QStringLiteral("remotePlay"),
+                     QVariantMap{{QStringLiteral("ids"), ids},
+                                 {QStringLiteral("start"), clampedStart},
+                                 {QStringLiteral("position"), position}},
+                     0,
+                     [self, gen, current](const QString &code, const QString &message,
+                                          const QVariant &value) {
+        Q_UNUSED(message);
+        Q_UNUSED(value);
+        if (self.isNull() || gen != self->m_remoteGen)
+            return;
+        if (!code.isEmpty()) {
+            self->exitSourceRemote();
+            self->onSourceStreamError(current, code, message);
+        }
+    });
+    recordHistory();
+    prepareNext();
+    startRemotePolling();
+    requestRemoteDevices();
+    requestSessionLyrics(m_current);
+}
+
+void Playback::remotePause()
+{
+    SourceSession *session = remoteSession();
+    if (!session)
+        return;
+    const int gen = m_remoteGen;
+    const QPointer<Playback> self(this);
+    session->request(QStringLiteral("remotePause"), {}, 0,
+                     [self, gen](const QString &code, const QString &message, const QVariant &) {
+        if (self.isNull() || gen != self->m_remoteGen || code.isEmpty())
+            return;
+        qWarning() << "[playback] remotePause 失败:" << code << message;
+    });
+}
+
+void Playback::remoteResume()
+{
+    SourceSession *session = remoteSession();
+    if (!session)
+        return;
+    const int gen = m_remoteGen;
+    const QPointer<Playback> self(this);
+    session->request(QStringLiteral("remoteResume"), {}, 0,
+                     [self, gen](const QString &code, const QString &message, const QVariant &) {
+        if (self.isNull() || gen != self->m_remoteGen || code.isEmpty())
+            return;
+        qWarning() << "[playback] remoteResume 失败:" << code << message;
+    });
+}
+
+void Playback::remoteSeek(qint64 position)
+{
+    SourceSession *session = remoteSession();
+    if (!session)
+        return;
+    const int gen = m_remoteGen;
+    const QPointer<Playback> self(this);
+    session->request(QStringLiteral("remoteSeek"),
+                     QVariantMap{{QStringLiteral("position"), position}}, 0,
+                     [self, gen](const QString &code, const QString &message, const QVariant &) {
+        if (self.isNull() || gen != self->m_remoteGen || code.isEmpty())
+            return;
+        qWarning() << "[playback] remoteSeek 失败:" << code << message;
+    });
+}
+
+void Playback::remoteVolume(int percent)
+{
+    SourceSession *session = remoteSession();
+    if (!session)
+        return;
+    const int gen = m_remoteGen;
+    const int clamped = qBound(0, percent, 100);
+    const QPointer<Playback> self(this);
+    session->request(QStringLiteral("remoteVolume"),
+                     QVariantMap{{QStringLiteral("percent"), clamped}}, 0,
+                     [self, gen](const QString &code, const QString &message, const QVariant &) {
+        if (self.isNull() || gen != self->m_remoteGen || code.isEmpty())
+            return;
+        qWarning() << "[playback] remoteVolume 失败:" << code << message;
+    });
+}
+
+void Playback::remoteUseDevice(const QString &device)
+{
+    SourceSession *session = remoteSession();
+    if (!session)
+        return;
+    const int gen = m_remoteGen;
+    const QPointer<Playback> self(this);
+    session->request(QStringLiteral("remoteUse"),
+                     QVariantMap{{QStringLiteral("device"), device}}, 0,
+                     [self, gen](const QString &code, const QString &message, const QVariant &) {
+        if (self.isNull() || gen != self->m_remoteGen)
+            return;
+        if (!code.isEmpty()) {
+            qWarning() << "[playback] remoteUse 失败:" << code << message;
+            return;
+        }
+        // 换设备成功后设备表的 active 标记要刷新
+        self->requestRemoteDevices();
+    });
+}
+
+// 归还当前曲目的流缓存会话并清引擎提示。引用归零后 manager 停网络、保 .part 供下次续传。
+void Playback::releaseStreamSession()
+{
+    m_streamStartTimer.stop();
+    m_streamStart = {};
+    m_streamSessionStarted = false;
+    m_engine.setStreamingHints(0, 0, {});
+    if (m_streamSession) {
+        // 先断开本对象在该会话上的全部回调，再归还引用：同键的会话对象会被 manager 复用，
+        // 残留连接可能在 A→B→A 后收到补发的 ready 而过期起播
+        disconnect(m_streamSession.data(), nullptr, this, nullptr);
+        if (m_streamCache)
+            m_streamCache->release(m_streamSession.data());
+        m_streamSession = nullptr;
+    }
+}
+
+bool Playback::streamCacheActive() const
+{
+    return m_streamCache && Config::instance()->streamCacheEnabled();
+}
+
+bool Playback::isCurrentStreamSession(int gen, const QString &hash,
+                                      const QPointer<StreamCacheSession> &guard) const
+{
+    return !guard.isNull() && gen == m_streamSessionGen && guard == m_streamSession
+           && hash == m_current.path;
+}
+
+// 经流缓存起播在线地址。manager 按 Direct / Streamed / WaitForComplete 给出 ready：
+//   Direct / WaitForComplete → ready 时 localPath 是完整文件
+//   Streamed                → ready 时 localPath 是 .part，带供数探针与总字节数边下边播
+// 三条出口必达其一：起播、failed 回退直连、看门狗超时回退直连。不存在静默卡死的路径。
+void Playback::openStreamSession(const QUrl &remoteUrl, const QVariantMap &headers,
+                                 const QString &cacheKey, const StartSourceFn &start, const CachedSong *song)
+{
+    m_streamStartTimer.stop();
+    m_streamSessionStarted = false;
+    m_streamStart = StreamStart{remoteUrl, headers, start};
+
+    StreamCacheSession *session = m_streamCache ? m_streamCache->obtain(remoteUrl, headers, cacheKey, song)
+                                                : nullptr;
+    if (!session) {
+        if (song && !song->path.isEmpty()) {
+            // 查询与实际开文件之间缓存失效，只重取一次插件流。
+            openSourceStream(m_current, true);
+            return;
+        }
+        // 空 / 非 http(s) 地址拿不到会话：与开关关闭等价，直接直连
+        m_engine.setStreamingHints(0, 0, {});
+        start(remoteUrl, headers);
+        prepareNext();
+        return;
+    }
+
+    m_streamSession = session;
+    const int gen = ++m_streamSessionGen;
+    const QPointer<StreamCacheSession> guard(session);
+    const QString hash = m_current.path;
+
+    connect(session, &StreamCacheSession::ready, this, [this, gen, hash, guard, start] {
+        if (!isCurrentStreamSession(gen, hash, guard))
+            return;   // 已切歌 / 已回退：过期回调丢弃
+        m_streamStartTimer.stop();
+        const QString path = guard->localPath();
+        if (path.isEmpty()) {
+            // ready 却没有可播路径：不该发生，按失败处理回退直连
+            qWarning() << "[playback] 在线缓存会话就绪但无可播路径，回退直连";
+            fallbackFromStreamSession();
+            return;
+        }
+        if (guard->strategy() == StreamCacheSession::Strategy::Streamed) {
+            // 边下边播：解码器读 .part，读到前沿等数据；总字节数用于按文件大小估时长的格式
+            m_engine.setStreamingHints(0, guard->totalBytes(), guard->feedingProbe());
+        } else {
+            m_engine.setStreamingHints(0, 0, {});
+        }
+        m_streamSessionStarted = true;
+        start(QUrl::fromLocalFile(path), QVariantMap());
+        // 起播此刻 engine.source() 才就位：补一次预取（与直连路径在 playSource 后预取对齐）
+        prepareNext();
+    });
+    connect(session, &StreamCacheSession::failed, this, [this, gen, hash, guard](const QString &reason) {
+        if (!isCurrentStreamSession(gen, hash, guard))
+            return;   // 已切歌：过期失败事件丢弃（会话引用已由切歌路径归还）
+        qWarning() << "[playback] 在线缓存不可用，回退直连:" << reason;
+        fallbackFromStreamSession();
+    });
+    connect(session, &StreamCacheSession::progressed, this, [this, gen, hash, guard] {
+        // 起播前每次有下载进展就给看门狗续期；起播后由会话自己的续传重试兜底
+        if (m_streamSessionStarted || !isCurrentStreamSession(gen, hash, guard))
+            return;
+        m_streamStartTimer.start();
+    });
+    m_streamStartTimer.start();
+}
+
+void Playback::fallbackFromStreamSession(bool discardCache)
+{
+    // 由 failed 回调 / 起播看门狗 / 缓存文件播放失败调用，且会话仍是当前曲目的。
+    // 未起播：直连从头播；已起播后缓存断了：直连从当前位置续播，不从头来。
+    const StreamStart info = m_streamStart;
+    const qint64 resumePos = m_streamSessionStarted ? m_engine.position() : 0;
+    const QPointer<StreamCacheSession> guard = m_streamSession;
+
+    m_streamStartTimer.stop();
+    m_streamSession = nullptr;
+    m_streamSessionStarted = false;
+    m_engine.setStreamingHints(0, 0, {});
+    if (guard) {
+        disconnect(guard.data(), nullptr, this, nullptr);
+        if (m_streamCache) {
+            if (discardCache)
+                m_streamCache->discard(guard.data());
+            else
+                m_streamCache->release(guard.data());
+        }
+    }
+    if (!info.start)
+        return;
+    if (info.remoteUrl.isLocalFile()) {
+        // 本地优先命中没有可供回退的旧签名地址，坏文件不能反复命中。
+        openSourceStream(m_current, true);
+        return;
+    }
+    info.start(info.remoteUrl, info.headers);
+    if (resumePos > 1000)
+        m_engine.setPosition(resumePos);
+    prepareNext();
+}
+
+void Playback::prepareNext()
+{
+    m_next = {};
+    // 只有本地文件和已缓存的 WebDAV 文件可以交给解码器无缝切换。
+    // 音源插件在实际切歌时再请求 stream 描述符或启动 remote 会话。
+    const int index = m_inplay && !m_engine.source().isEmpty() ? m_cursor.peekAuto() : -1;
+    if (index < 0) {
+        m_engine.clearNextSource();
+        return;
+    }
+    const QueueTrack track = m_cursor.track(index);
+    if (track.path.isEmpty()) {
+        m_engine.clearNextSource();
+        return;
+    }
+
+    QUrl url;
+    if (track.source < 0) {
+        url = QUrl::fromLocalFile(localFile(track.path));
+    } else if (track.source == kSourceWebDav()) {
+        const QString cached = WebDavCache::cachedAudioFor(track.path);
+        if (!cached.isEmpty())
+            url = QUrl::fromLocalFile(cached);
+    }
+
+    if (!url.isEmpty()) {
+        m_next = {index, track, url};
+        m_engine.prepareNextSource(url);
+    } else {
+        m_engine.clearNextSource();
+    }
+}
+
+void Playback::onTrackAdvanced()
+{
+    const int index = m_cursor.takeAuto();
+    if (index < 0)
+        return;
+    m_audioIndex.store(index, std::memory_order_release);
+    const QueueTrack track = m_cursor.track(index);
+    const int following = m_cursor.peekAuto();
+    QUrl nextUrl;
+    if (following >= 0) {
+        const QueueTrack next = m_cursor.track(following);
+        if (next.source < 0)
+            nextUrl = QUrl::fromLocalFile(localFile(next.path));
+    }
+    if (nextUrl.isEmpty())
+        m_engine.clearNextSource();
+    else
+        m_engine.prepareNextSource(nextUrl);
+
+    QMetaObject::invokeMethod(this, [this, index, path = track.path] {
+        adoptAuto(index, path);
+    }, Qt::QueuedConnection);
+}
+
+void Playback::adoptAuto(int index, const QString &path)
+{
+    if (m_audioIndex.load(std::memory_order_acquire) != index)
+        return;
+    const int row = rowFor(index, path);
+    if (row < 0)
+        return;
+    // 自动切歌：归还上一在线源的缓存会话并清引擎提示（新源已由解码线程直开，无流提示）
+    releaseStreamSession();
+    const QueueTrack track = m_queue.trackAt(row);
+    const bool ready = m_next.index == index && m_next.track.path == track.path && m_next.track.source == track.source;
+    m_current = track;
+    m_cursor.setIndex(row);
+    m_audioIndex.store(row, std::memory_order_release);
+    m_queue.setPlayListIndex(row);
+    setMusicTitle(track.name);
+    setMusicArtist(track.artist);
+    setMusicHash(track.path);
+    setMusicSource(track.source);
+    m_engine.setNoTitle(track.name);
+    QString autoCover = track.cover;
+    if (autoCover.isEmpty() && track.source < 0)
+        autoCover = m_cover->cachedCover(localFile(track.path));
+    rememberCover(m_queue, m_current, autoCover);
+    m_engine.setUrlStr(autoCover.isEmpty()
+                           ? QStringLiteral("qrc:/WanMusic/resources/app/rainbowMusicIcon.jpg")
+                           : autoCover);
+    m_engine.setSourceHeaders({});
+
+    if (ready && !m_next.url.isEmpty()) {
+        m_engine.adoptSource(m_next.url);
+    } else if (track.source < 0) {
+        m_engine.adoptSource(QUrl::fromLocalFile(localFile(track.path)));
+    }
+
+    if (m_api) {
+        m_api->setLyricsData({});
+        m_api->setLyricsTranslate({});
+    }
+    m_jsonCover.clear();
+    if (track.source < 0) {
+        const QString localPath = localFile(track.path);
+        setLocalLyricsRequestPath(localPath);
+        if (m_api)
+            m_api->readLocalMetadataAsync(localPath);
+    } else if (track.source == kSourceWebDav()) {
+        const QString cached = WebDavCache::cachedAudioFor(track.path);
+        if (!cached.isEmpty()) {
+            setLocalLyricsRequestPath(cached);
+            if (m_api)
+                m_api->readLocalMetadataAsync(cached);
+        }
+    }
+
+    m_next = {};
+    recordHistory();
+    prepareNext();
+}
+
+void Playback::recordHistory()
+{
+    if (m_current.path.isEmpty() || m_title.isEmpty())
+        return;
+    HistoryEntry entry;
+    entry.title = m_title;
+    entry.artist = m_artist;
+    entry.path = m_current.path;
+    entry.source = m_current.source;
+    entry.cover = m_engine.urlStr();
+    entry.duration = int(m_engine.duration() / 1000);
+    entry.time = QDateTime::currentMSecsSinceEpoch();
+    m_history.add(entry);
+    m_saveTimer.start();
+}
+
+void Playback::next(bool random)
+{
+    if (m_remote) {
+        m_remote->next(random);
+        return;
+    }
+    const int index = m_cursor.takeManual(random);
+    if (index >= 0)
+        playIndex(index);
+}
+
+void Playback::previous()
+{
+    if (m_remote) {
+        m_remote->previous();
+        return;
+    }
+    const int index = m_cursor.takePrevious();
+    if (index >= 0)
+        playIndex(index);
+}
+
+bool Playback::enqueue(const QString &name, const QString &path,
+                       const QString &songer, int source, const QString &cover)
+{
+    const QString itemPath = source < 0 ? localFile(path) : path;
+    if (itemPath.isEmpty())
+        return false;
+    const int existing = m_queue.indexOfPath(itemPath, source);
+    if (existing >= 0) {
+        if (m_queue.updateCover(existing, cover) && m_remote)
+            m_remote->enqueue(name, path, songer, source, cover);
+        return false;
+    }
+    QueueTrack track;
+    track.name = name;
+    track.path = itemPath;
+    track.artist = songer;
+    track.source = source;
+    track.cover = cover;
+    if (m_remote) {
+        m_queue.applyOptimisticAppend(track);
+        m_remote->enqueue(name, path, songer, source, cover);
+        return true;
+    }
+    m_queue.appendTrack(track);
+    return true;
+}
+
+void Playback::playNext(const QString &name, const QString &path,
+                        const QString &songer, int source, const QString &cover)
+{
+    if (m_remote) {
+        m_remote->playNext(name, path, songer, source, cover);
+        return;
+    }
+    const QString itemPath = source < 0 ? localFile(path) : path;
+    if (itemPath.isEmpty())
+        return;
+    const int existing = m_queue.indexOfPath(itemPath, source);
+    if (existing >= 0) {
+        m_queue.updateCover(existing, cover);
+        m_queue.moveTo(existing, m_queue.playListIndex() + 1);
+        return;
+    }
+    QueueTrack track;
+    track.name = name;
+    track.path = itemPath;
+    track.artist = songer;
+    track.source = source;
+    track.cover = cover;
+    const int at = m_queue.playListIndex() + 1;
+    m_queue.insertTrack(at, track);
+}
+
+void Playback::playItem(const QString &name, const QString &path,
+                        const QString &songer, int source, const QString &cover)
+{
+    if (m_remote) {
+        m_remote->playItem(name, path, songer, source, cover);
+        return;
+    }
+    const QString itemPath = source < 0 ? localFile(path) : path;
+    if (itemPath.isEmpty())
+        return;
+    int index = m_queue.indexOfPath(itemPath, source);
+    if (index < 0) {
+        QueueTrack track;
+        track.name = name;
+        track.path = itemPath;
+        track.artist = songer;
+        track.source = source;
+        track.cover = cover;
+        m_queue.appendTrack(track);
+        index = m_queue.count() - 1;
+    } else {
+        m_queue.updateCover(index, cover);
+    }
+    playIndex(index);
+}
+
+void Playback::playLocalSong(const QString &path, const QString &name)
+{
+    if (m_remote) {
+        m_remote->playLocalSong(path, name);
+        return;
+    }
+    if (path.isEmpty())
+        return;
+    const QString localPath = localFile(path);
+    if (localPath.isEmpty())
+        return;
+    m_pauseTimer.stop();
+    setInplay(true);
+    const int index = m_queue.indexOfPath(localPath);
+    if (index >= 0) {
+        playIndex(index);
+        return;
+    }
+    const QString title = name.isEmpty() ? QFileInfo(localPath).completeBaseName() : name;
+    QueueTrack track;
+    track.name = title;
+    track.path = localPath;
+    track.source = -1;
+    m_current = track;
+    m_queue.setPlayListIndex(-1);
+    m_cursor.setIndex(-1);
+    m_audioIndex.store(-1, std::memory_order_release);
+    setMusicTitle(title);
+    setMusicArtist(QString());
+    setMusicHash(localPath);
+    setMusicSource(-1);
+    setLocalLyricsRequestPath(localPath);
+    m_engine.setNoTitle(title);
+    m_jsonCover.clear();
+    m_next = {};
+    openLocal(track, localPath);
+}
+
+void Playback::togglePlay()
+{
+    if (m_remote) {
+        m_remote->togglePlay();
+        return;
+    }
+    if (m_pluginRemoteActive) {
+        // remote 模式：不碰引擎，暂停/恢复直达会话（UI 按 playbackRemote 隐藏本地控件）
+        if (m_inplay && m_remoteState.playing) {
+            remotePause();
+            setInplay(false);
+        } else {
+            remoteResume();
+            setInplay(true);
+        }
+        return;
+    }
+    if (m_inplay) {
+        setInplay(false);
+        m_pauseTimer.stop();
+        m_engine.clearNextSource();
+        m_next = {};
+        if (m_engine.source().isEmpty())
+            return;
+        if (m_fadeEnabled && m_fadeMs > 0) {
+            m_engine.fadeOut(m_fadeMs);
+            m_pauseTimer.start(m_fadeMs);
+        } else {
+            m_engine.pause();
+        }
+        return;
+    }
+
+    m_pauseTimer.stop();
+    if (m_engine.source().isEmpty()) {
+        if (m_queue.count() == 0)
+            return;
+        int index = m_queue.playListIndex();
+        if (index < 0 || index >= m_queue.count())
+            index = 0;
+        playIndex(index);
+        return;
+    }
+
+    const bool wasPlaying = m_engine.playing();
+    setInplay(true);
+    if (!wasPlaying)
+        m_engine.play();
+    if (m_fadeEnabled && m_fadeMs > 0) {
+        if (wasPlaying)
+            m_engine.fadeIn(m_fadeMs);
+        else
+            m_engine.fadeInOnNextAudio(m_fadeMs);
+    }
+    prepareNext();
+}
+
+void Playback::seekBy(qint64 ms)
+{
+    if (m_pluginRemoteActive) {
+        // remote 模式：拖动进度条直达会话，基准是轮询到的 remote 位置
+        const qint64 base = m_remoteState.position;
+        const qint64 limit = m_remoteState.duration > 0 ? m_remoteState.duration : base + ms;
+        remoteSeek(qBound<qint64>(0, base + ms, limit));
+        return;
+    }
+    const qint64 target = qBound<qint64>(0, m_engine.position() + ms, m_engine.duration());
+    m_engine.setPosition(target);
+}
+
+void Playback::seekBack()
+{
+    if (m_remote) {
+        m_remote->seekBack();
+        return;
+    }
+    seekBy(-qint64(qMax(1, Config::instance()->seekStep())) * 1000);
+}
+
+void Playback::seekForward()
+{
+    if (m_remote) {
+        m_remote->seekForward();
+        return;
+    }
+    seekBy(qint64(qMax(1, Config::instance()->seekStep())) * 1000);
+}
+
+void Playback::setAbPoint(int which)
+{
+    if (m_remote) {
+        m_remote->setAbPoint(which);
+        return;
+    }
+    const int position = int(m_engine.position());
+    if (which == 0) {
+        m_abA = position;
+        if (m_abB >= 0 && m_abB <= m_abA)
+            m_abB = -1;
+    } else {
+        m_abB = position > m_abA ? position : -1;
+    }
+    emit abChanged();
+}
+
+void Playback::clearAb()
+{
+    if (m_remote) {
+        m_remote->clearAb();
+        return;
+    }
+    if (m_abA < 0 && m_abB < 0)
+        return;
+    m_abA = -1;
+    m_abB = -1;
+    emit abChanged();
+}
+
+void Playback::armSleep(int mode, int minutes)
+{
+    if (m_remote) {
+        m_remote->armSleep(mode, minutes);
+        return;
+    }
+    m_sleepMode = qBound(0, mode, 2);
+    m_sleepRemain = mode == 1 ? qMax(1, minutes) * 60 : 0;
+    if (m_sleepMode == 1 && m_sleepRemain > 0)
+        m_sleepTimer.start();
+    else
+        m_sleepTimer.stop();
+    emit sleepChanged();
+}
+
+void Playback::stopSleep()
+{
+    if (m_remote) {
+        m_remote->stopSleep();
+        return;
+    }
+    m_sleepMode = 0;
+    m_sleepRemain = 0;
+    m_sleepTimer.stop();
+    emit sleepChanged();
+}
+
+QString Playback::sleepLabel() const
+{
+    if (m_remote && !m_remoteSleepLabel.isEmpty())
+        return m_remoteSleepLabel;
+    if (m_sleepMode == 0)
+        return QStringLiteral("关闭");
+    if (m_sleepMode == 2)
+        return QStringLiteral("本首结束");
+    return fmt(qint64(m_sleepRemain) * 1000);
+}
+
+void Playback::sleepEnd()
+{
+    stopSleep();
+    setInplay(false);
+    m_engine.clearNextSource();
+    m_next = {};
+    if (m_fadeEnabled && m_fadeMs > 0) {
+        m_engine.fadeOut(m_fadeMs);
+        m_pauseTimer.start(m_fadeMs);
+    } else {
+        m_engine.pause();
+    }
+    emit warned(QStringLiteral("睡眠定时：已停止播放"), 1);
+}
+
+void Playback::onQueueChanged()
+{
+    m_cursor.setTracks(m_queue.tracks());
+    const int row = m_current.path.isEmpty() ? -1 : m_queue.indexOfPath(m_current.path, m_current.source);
+    if (row >= 0) {
+        m_audioIndex.store(row, std::memory_order_release);
+        m_cursor.setIndex(row);
+        if (m_queue.playListIndex() != row)
+            m_queue.setPlayListIndex(row);
+    } else {
+        m_audioIndex.store(-1, std::memory_order_release);
+        m_cursor.setIndex(-1);
+        if (m_queue.playListIndex() != -1)
+            m_queue.setPlayListIndex(-1);
+    }
+    prepareNext();
+}
+
+void Playback::onEngineMediaStatusChanged()
+{
+    switch (m_engine.mediaStatus()) {
+    case AudioEngine::LoadedMedia:
+        m_autoSkipCount = 0;
+        return;
+    case AudioEngine::EndOfMedia:
+        if (!m_inplay)
+            return;
+        break;
+    default:
+        return;
+    }
+
+    if (m_sleepMode == 2) {
+        sleepEnd();
+        return;
+    }
+    if (m_cycle == 3) {
+        setInplay(false);
+        m_engine.stop();
+        return;
+    }
+    const int index = m_cursor.takeAuto(false);
+    if (index >= 0) {
+        playIndex(index);
+    } else {
+        setInplay(false);
+        m_engine.stop();
+    }
+}
+
+void Playback::onEnginePositionChanged()
+{
+    if (abArmed() && m_engine.position() >= m_abB)
+        m_engine.setPosition(m_abA);
+}
+
+void Playback::onEngineError(int code, const QString &message)
+{
+    Q_UNUSED(code);
+    if (!m_inplay) {
+        m_engine.stop();
+        return;
+    }
+    // 经本地缓存文件起播后引擎才报错（文件损坏 / 容器不识别 / 等数据超时）：丢弃这份缓存，
+    // 从当前位置回退直连重试一次；直连再报错才走下面的自动跳过
+    if (m_streamSessionStarted && m_streamSession) {
+        qWarning() << "[playback] 缓存文件播放失败，丢弃并回退直连:" << message;
+        fallbackFromStreamSession(true);
+        return;
+    }
+    if (m_queue.count() < 2) {
+        setInplay(false);
+        m_engine.stop();
+        return;
+    }
+    if (m_autoSkipCount >= 2) {
+        m_autoSkipCount = 0;
+        emit warned(QStringLiteral("连续多首无法播放，已停止自动跳过"), 0);
+        setInplay(false);
+        m_engine.stop();
+        return;
+    }
+    ++m_autoSkipCount;
+    emit warned(QStringLiteral("当前歌曲无法播放，已自动跳过：") + message, 0);
+    const int index = m_cursor.takeManual(m_cycle == 2);
+    if (index >= 0) {
+        playIndex(index);
+    } else {
+        setInplay(false);
+        m_engine.stop();
+    }
+}
+
+void Playback::onEngineMetaDataChanged()
+{
+    if (m_engine.source().toString().startsWith(QLatin1String("http")))
+        return;
+    if (!m_engine.tagTitle().isEmpty())
+        setMusicTitle(m_engine.tagTitle());
+    if (!m_engine.artist().isEmpty())
+        setMusicArtist(m_engine.artist());
+}
+
+void Playback::onLocalMetadataReady(const QString &filePath, const QVariantMap &meta)
+{
+    if (!m_api || filePath != m_localLyricsRequestPath)
+        return;
+    const QString title = meta.value(QStringLiteral("title")).toString();
+    const QString artist = meta.value(QStringLiteral("artist")).toString();
+    const QString album = meta.value(QStringLiteral("album")).toString();
+    const QVariantList lyrics = meta.value(QStringLiteral("lyrics")).toList();
+    const QVariantList translate = meta.value(QStringLiteral("translate")).toList();
+    const int duration = meta.value(QStringLiteral("duration")).toInt();
+
+    if (!title.isEmpty())
+        setMusicTitle(title);
+    if (!artist.isEmpty())
+        setMusicArtist(artist);
+    m_engine.setAlbum(album);
+
+    m_api->setLyricsData(lyrics);
+    m_api->setLyricsTranslate(translate);
+    if (lyrics.isEmpty())
+        m_api->setLocalLyrics();
+    m_api->readLocalLyricsAsync(filePath, title.isEmpty() ? m_engine.noTitle() : title,
+                                artist, duration, lyrics.isEmpty());
+
+    m_jsonCover = meta.value(QStringLiteral("cover")).toString();
+    if (!m_jsonCover.isEmpty() && !m_jsonCover.contains(QStringLiteral("://"))) {
+        // sidecar 里的封面可能是相对路径或裸路径，统一转成可加载的 file URL
+        QFileInfo coverInfo(m_jsonCover);
+        if (!coverInfo.isAbsolute())
+            coverInfo = QFileInfo(QFileInfo(filePath).absolutePath() + QLatin1Char('/') + m_jsonCover);
+        m_jsonCover = coverInfo.isFile()
+                          ? QUrl::fromLocalFile(coverInfo.absoluteFilePath()).toString()
+                          : QString();
+    } else if (QUrl(m_jsonCover).isLocalFile()
+               && !QFileInfo(QUrl(m_jsonCover).toLocalFile()).isFile()) {
+        m_jsonCover.clear();
+    }
+    if (!m_jsonCover.isEmpty()) {
+        rememberCover(m_queue, m_current, m_jsonCover);
+        m_engine.setUrlStr(m_jsonCover);
+    }
+    m_cover->findEmbeddedCoverAsync(filePath);
+}
+
+void Playback::onLocalLyricsReady(const QString &filePath, const QVariantList &lyrics,
+                                  const QVariantList &translate)
+{
+    if (!m_api || filePath != m_localLyricsRequestPath)
+        return;
+    m_api->setLyricsData(lyrics);
+    m_api->setLyricsTranslate(translate);
+}
+
+void Playback::onLocalLyricsFailed(const QString &filePath)
+{
+    if (!m_api || filePath != m_localLyricsRequestPath)
+        return;
+    if (m_api->lyricsData().size() > 1)
+        return;
+    m_api->setLocalLyrics();
+}
+
+void Playback::onLocalCoverReady(const QString &filePath, const QString &coverUrl)
+{
+    if (filePath != m_localLyricsRequestPath)
+        return;
+    const QString cover = coverUrl.isEmpty() ? m_cover->findLocalCover(filePath) : coverUrl;
+    if (!cover.isEmpty()) {
+        m_engine.setUrlStr(cover);
+        rememberCover(m_queue, m_current, cover);
+    } else if (m_jsonCover.isEmpty() && m_current.cover.isEmpty())
+        m_engine.setUrlStr(QStringLiteral("qrc:/WanMusic/resources/app/rainbowMusicIcon.jpg"));
+}
+
+void Playback::onWebDavCached(const QString &url, const QString &localPath)
+{
+    // 直连播放时引擎的源就是这个地址；经在线缓存起播时引擎读的是缓存文件，只要当前曲目
+    // 就是它并且确实走的流缓存，落地后的标签/歌词/封面同样走本地那套
+    const bool viaStreamCache = m_streamSession && m_streamSessionStarted && m_current.path == url;
+    if (m_engine.source().toString() != url && !viaStreamCache)
+        return;
+    setLocalLyricsRequestPath(localPath);
+    if (m_api)
+        m_api->readLocalMetadataAsync(localPath);
+}
+
+int Playback::rowFor(int index, const QString &path) const
+{
+    if (index >= 0 && index < m_queue.count() && m_queue.trackAt(index).path == path)
+        return index;
+    return m_queue.indexOfPath(path, m_next.track.source);
+}
+
+void Playback::setInplay(bool inplay)
+{
+    if (m_inplay == inplay)
+        return;
+    m_inplay = inplay;
+    emit inplayChanged();
+}
+
+void Playback::setMusicTitle(const QString &title)
+{
+    if (m_title == title)
+        return;
+    m_title = title;
+    emit musicTitleChanged();
+}
+
+void Playback::setMusicArtist(const QString &artist)
+{
+    if (m_artist == artist)
+        return;
+    m_artist = artist;
+    emit musicArtistChanged();
+}
+
+void Playback::setMusicHash(const QString &hash)
+{
+    if (m_hash == hash)
+        return;
+    m_hash = hash;
+    emit musicHashChanged();
+}
+
+void Playback::setMusicSource(int source)
+{
+    if (m_source == source)
+        return;
+    m_source = source;
+    emit musicSourceChanged();
+}
+
+void Playback::setLocalLyricsRequestPath(const QString &path)
+{
+    if (m_localLyricsRequestPath == path)
+        return;
+    m_localLyricsRequestPath = path;
+    emit localLyricsRequestPathChanged();
+}
+
+void Playback::setCycleIndex(int index)
+{
+    const int clamped = qBound(0, index, 3);
+    if (m_cycle == clamped)
+        return;
+    m_cycle = clamped;
+    if (m_remote) {
+        emit cycleIndexChanged();
+        m_remote->setCycleIndex(clamped);
+        return;
+    }
+    m_cursor.setCycle(clamped);
+    Config::instance()->set_cycleIndex(clamped);
+    emit cycleIndexChanged();
+    prepareNext();
+}
+
+QString Playback::cycleIcon() const
+{
+    static const QString icons[] = {
+        QStringLiteral("\uE146"), QStringLiteral("\uE1FD"),
+        QStringLiteral("\uE15E"), QStringLiteral("\uE167")
+    };
+    return icons[qBound(0, m_cycle, 3)];
+}
+
+QString Playback::cycleTip() const
+{
+    static const QString tips[] = {
+        QStringLiteral("列表循环"), QStringLiteral("单曲循环"),
+        QStringLiteral("随机播放"), QStringLiteral("暂停操作")
+    };
+    return tips[qBound(0, m_cycle, 3)];
+}
+
+QString Playback::sourceText(int source) const
+{
+    return source < 0 || source == kSourceWebDav() ? QStringLiteral("本地")
+                                                   : QStringLiteral("在线");
+}
+
+QString Playback::fmt(qint64 ms) const
+{
+    if (ms < 0)
+        ms = 0;
+    const qint64 seconds = ms / 1000;
+    return QStringLiteral("%1:%2")
+        .arg(seconds / 60, 2, 10, QLatin1Char('0'))
+        .arg(seconds % 60, 2, 10, QLatin1Char('0'));
+}
+
+void Playback::saveQueue()
+{
+    if (m_remote) {
+        m_remote->saveQueue();
+        return;
+    }
+    if (!m_queueLoaded)
+        return;
+    QJsonArray array;
+    const QVector<QueueTrack> tracks = m_queue.tracks();
+    for (const QueueTrack &track : tracks) {
+        array.append(QJsonObject{
+            {QStringLiteral("name"), track.name},
+            {QStringLiteral("path"), track.path},
+            {QStringLiteral("songer"), track.artist},
+            {QStringLiteral("cover"), track.cover},
+            {QStringLiteral("providerId"), MediaIdentity::providerId(track.source)}
+        });
+    }
+    Config::instance()->set_lastQueue(
+        QString::fromUtf8(QJsonDocument(array).toJson(QJsonDocument::Compact)));
+    Config::instance()->set_lastQueueIndex(m_queue.playListIndex());
+    AppSettings::sync();
+}
+
+void Playback::loadQueue()
+{
+    m_queueLoaded = true;
+    Config *config = Config::instance();
+
+    if (m_queue.count() == 0 && config->autoRestoreQueue()) {
+        const QJsonDocument document = QJsonDocument::fromJson(config->lastQueue().toUtf8());
+        if (document.isArray()) {
+            QVector<QueueTrack> tracks;
+            const QJsonArray array = document.array();
+            tracks.reserve(array.size());
+            for (const QJsonValue &value : array) {
+                const QJsonObject object = value.toObject();
+                QueueTrack track;
+                track.name = object.value(QStringLiteral("name")).toString();
+                track.path = object.value(QStringLiteral("path")).toString();
+                track.artist = object.value(QStringLiteral("songer")).toString();
+                track.cover = object.value(QStringLiteral("cover")).toString();
+                track.source = MediaIdentity::handle(object.value(QStringLiteral("providerId")).toString());
+                if (track.source < -1) continue;
+                if (track.source < 0)
+                    track.path = localFile(track.path);
+                if (!track.path.isEmpty())
+                    tracks.append(track);
+            }
+            if (!tracks.isEmpty()) {
+                m_queue.appendTracks(tracks, false);
+                const int index = config->lastQueueIndex();
+                if (index >= 0 && index < m_queue.count()) {
+                    m_queue.setPlayListIndex(index);
+                    m_cursor.setIndex(index);
+                }
+            }
+        }
+    }
+
+    restoreLastSong();
+}
+
+void Playback::restoreLastSong()
+{
+    Config *config = Config::instance();
+    const QString hash = config->lastSongHash();
+    if (hash.isEmpty())
+        return;
+
+    const int source = config->lastSongSource();
+    const QString path = source < 0 ? localFile(hash) : hash;
+    if (path.isEmpty())
+        return;
+
+    const QString lastCover = config->lastSongCover();
+    int index = m_queue.indexOfPath(path, source);
+    if (index < 0) {
+        QueueTrack track;
+        track.name = config->lastSongName();
+        track.path = path;
+        track.artist = config->lastSongArtist();
+        track.source = source;
+        m_queue.appendTrack(track);
+        index = m_queue.count() - 1;
+    }
+
+    if (m_queue.trackAt(index).cover.isEmpty() && !lastCover.endsWith("/rainbowMusicIcon.jpg"))
+        m_queue.updateCover(index, lastCover);
+    const QueueTrack track = m_queue.trackAt(index);
+    m_current = track;
+    m_queue.setPlayListIndex(index);
+    m_cursor.setIndex(index);
+    setMusicTitle(track.name);
+    setMusicArtist(track.artist);
+    setMusicHash(track.path);
+    setMusicSource(track.source);
+    m_engine.setNoTitle(track.name);
+    m_engine.setUrlStr(track.cover.isEmpty() ? lastCover : track.cover);
+}
+
+void Playback::clearHistory()
+{
+    if (m_remote) {
+        m_history.applyRemoteClear();
+        m_remote->clearHistory();
+        return;
+    }
+    m_saveTimer.stop();
+    m_history.clear();
+}
+
+void Playback::flush()
+{
+    if (m_remote)
+        return;
+    if (m_saveTimer.isActive()) {
+        m_saveTimer.stop();
+        m_history.save();
+    }
+}
+
+QCborMap Playback::buildSnapshot() const
+{
+    QCborMap snapshot = {
+        {QStringLiteral("inplay"), m_inplay},
+        {QStringLiteral("isLoaded"), isLoaded()},
+        {QStringLiteral("isLoading"), isLoading()},
+        {QStringLiteral("cycleIndex"), m_cycle},
+        {QStringLiteral("volume"), m_volume},
+        {QStringLiteral("outVolume"), outVolume()},
+        {QStringLiteral("volumeStep"), volumeStep()},
+        {QStringLiteral("volumeStepPercent"), m_volumeStepPercent},
+        {QStringLiteral("muted"), m_muted},
+        {QStringLiteral("sleepMode"), m_sleepMode},
+        {QStringLiteral("sleepRemain"), m_sleepRemain},
+        {QStringLiteral("sleepLabel"), sleepLabel()},
+        {QStringLiteral("abA"), m_abA},
+        {QStringLiteral("abB"), m_abB},
+        {QStringLiteral("abArmed"), abArmed()},
+        {QStringLiteral("localLyricsRequestPath"), m_localLyricsRequestPath},
+        {QStringLiteral("musicTitle"), m_title},
+        {QStringLiteral("musicArtist"), m_artist},
+        {QStringLiteral("musicHash"), m_hash},
+        {QStringLiteral("musicSource"), m_source}
+    };
+    // remote 段快照注入（契约：remote:bool / remoteDevices / remoteState，UI 的
+    // RemotePlaybackBinding 按这些键读取）。remote 标志恒在；设备/状态仅活动时携带
+    const QVariantMap patch = SourceRemote::snapshotPatch(m_pluginRemoteActive, m_remoteState,
+                                                          m_remoteDevices);
+    for (auto it = patch.cbegin(); it != patch.cend(); ++it)
+        snapshot.insert(it.key(), QCborValue::fromVariant(it.value()));
+    return snapshot;
+}
+
+QCborMap Playback::buildRemoteTickPayload() const
+{
+    // positionTick 的 remote 注入（契约：playing/position/duration 必带，volume/
+    // device/trackId 可选）。playing/position/duration 同时是 UI 引擎镜像键
+    // （remote 模式进度条吃 remote 位置）；playbackRate/timestampMs 维持既有形状
+    QCborMap payload = QCborMap::fromVariantMap(
+        SourceRemote::tickPatch(m_pluginRemoteActive, m_remoteState));
+    payload.insert(QStringLiteral("playbackRate"), 1.0);
+    payload.insert(QStringLiteral("timestampMs"), QDateTime::currentMSecsSinceEpoch());
+    return payload;
+}
+
+void Playback::applyRemoteState(const QCborMap &state)
+{
+    const bool oldLoaded = m_remoteLoaded;
+    const bool oldLoading = m_remoteLoading;
+    bool inplayDirty = false;
+
+    if (state.contains(QStringLiteral("inplay"))) {
+        const bool nextInplay = state.value(QStringLiteral("inplay")).toBool();
+        if (m_inplay != nextInplay) {
+            m_inplay = nextInplay;
+            inplayDirty = true;
+        }
+    }
+
+    if (state.contains(QStringLiteral("isLoaded")))
+        m_remoteLoaded = state.value(QStringLiteral("isLoaded")).toBool();
+
+    if (state.contains(QStringLiteral("isLoading")))
+        m_remoteLoading = state.value(QStringLiteral("isLoading")).toBool();
+
+    if (inplayDirty)
+        emit inplayChanged();
+    if (m_remoteLoaded != oldLoaded || m_remoteLoading != oldLoading)
+        emit isLoadedChanged();
+
+    if (state.contains(QStringLiteral("cycleIndex"))) {
+        const int cycle = qBound(0, int(state.value(QStringLiteral("cycleIndex")).toInteger(m_cycle)), 3);
+        if (m_cycle != cycle) {
+            m_cycle = cycle;
+            emit cycleIndexChanged();
+        }
+    }
+
+    bool volumeDirty = false;
+    bool mutedDirty = false;
+    if (state.contains(QStringLiteral("volume"))) {
+        const qreal vol = qBound(0.0, state.value(QStringLiteral("volume")).toDouble(m_volume), 1.0);
+        if (!qFuzzyCompare(m_volume, vol)) {
+            m_volume = vol;
+            volumeDirty = true;
+        }
+    }
+    if (state.contains(QStringLiteral("muted"))) {
+        const bool muted = state.value(QStringLiteral("muted")).toBool(m_muted);
+        if (m_muted != muted) {
+            m_muted = muted;
+            mutedDirty = true;
+        }
+    }
+    if (mutedDirty)
+        emit mutedChanged();
+    if (volumeDirty || mutedDirty)
+        emit volumeChanged();
+
+    if (state.contains(QStringLiteral("volumeStepPercent"))) {
+        const int step = qBound(1, int(state.value(QStringLiteral("volumeStepPercent")).toInteger(m_volumeStepPercent)), 50);
+        if (m_volumeStepPercent != step) {
+            m_volumeStepPercent = step;
+            emit volumeStepChanged();
+        }
+    } else if (state.contains(QStringLiteral("volumeStep"))) {
+        const qreal raw = state.value(QStringLiteral("volumeStep")).toDouble(volumeStep());
+        const int step = qBound(1, qRound(raw <= 1.0 ? raw * 100.0 : raw), 50);
+        if (m_volumeStepPercent != step) {
+            m_volumeStepPercent = step;
+            emit volumeStepChanged();
+        }
+    }
+
+    const int oldSleepMode = m_sleepMode;
+    const int oldSleepRemain = m_sleepRemain;
+    const QString oldSleepLabel = sleepLabel();
+    const bool hasSleepMode = state.contains(QStringLiteral("sleepMode"));
+    const bool hasSleepRemain = state.contains(QStringLiteral("sleepRemain"));
+    const bool hasSleepLabel = state.contains(QStringLiteral("sleepLabel"));
+    if (hasSleepMode)
+        m_sleepMode = qBound(0, int(state.value(QStringLiteral("sleepMode")).toInteger(m_sleepMode)), 2);
+    if (hasSleepRemain)
+        m_sleepRemain = qMax(0, int(state.value(QStringLiteral("sleepRemain")).toInteger(m_sleepRemain)));
+    if (hasSleepLabel)
+        m_remoteSleepLabel = state.value(QStringLiteral("sleepLabel")).toString();
+    else if (hasSleepMode || hasSleepRemain)
+        m_remoteSleepLabel.clear();
+    if (m_sleepMode != oldSleepMode || m_sleepRemain != oldSleepRemain || sleepLabel() != oldSleepLabel)
+        emit sleepChanged();
+
+    const int oldAbA = m_abA;
+    const int oldAbB = m_abB;
+    if (state.contains(QStringLiteral("abA")))
+        m_abA = int(state.value(QStringLiteral("abA")).toInteger(m_abA));
+    if (state.contains(QStringLiteral("abB")))
+        m_abB = int(state.value(QStringLiteral("abB")).toInteger(m_abB));
+    if (m_abA != oldAbA || m_abB != oldAbB)
+        emit abChanged();
+
+    if (state.contains(QStringLiteral("localLyricsRequestPath")))
+        setLocalLyricsRequestPath(state.value(QStringLiteral("localLyricsRequestPath")).toString());
+    if (state.contains(QStringLiteral("musicTitle")))
+        setMusicTitle(state.value(QStringLiteral("musicTitle")).toString());
+    if (state.contains(QStringLiteral("musicArtist")))
+        setMusicArtist(state.value(QStringLiteral("musicArtist")).toString());
+    if (state.contains(QStringLiteral("musicHash")))
+        setMusicHash(state.value(QStringLiteral("musicHash")).toString());
+    if (state.contains(QStringLiteral("musicSource")))
+        setMusicSource(int(state.value(QStringLiteral("musicSource")).toInteger(m_source)));
+}

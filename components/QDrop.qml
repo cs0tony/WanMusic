@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2025-2026 QueMusic Contributors
+// Modified for WanMusic.
+//
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtQuick.Effects
+import WanMusic 1.0
+import QtQuick.Templates
+
+Rectangle {
+    id: root
+    width: 160
+    height: 36
+    radius: Style.labelRadius
+    property color buttonColor: Theme.primaryColor
+    color: Theme.primaryColor
+    border.width: Theme.borderWidth
+    border.color: popmenu.visible ? Theme.themeColor : Theme.borderColor
+    property string text: (model && choice >= 0 && choice < model.length) ? String(model[choice]) : ""
+    property string icon: "\ue06d"
+    property var model: ["Click1","Click2"]
+    property int choice: 0
+    property color textColor: Theme.textColor
+    property string iconFontFamily: Fonts.icon    // 图标字体
+    property int cardRadius: radius
+    signal transformed(int choiced)
+    clip: false
+    Rectangle {
+        anchors.fill: parent
+        color: Theme.hoverColor
+        radius: root.radius
+        opacity: hoverArea.hovered ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: 80 } }
+    }
+    Text {
+        x: 0
+        y: 0
+        width: root.height
+        height: root.height
+        color: root.textColor
+        text: root.icon
+        font.pixelSize: Style.texticon
+        font.family: root.iconFontFamily
+        verticalAlignment: Text.AlignVCenter
+        horizontalAlignment: Text.AlignHCenter
+    }
+    
+    Text {
+        x: root.height
+        width: root.width - root.height
+        height: root.height
+        clip: true
+        text: root.text
+        color: root.textColor
+        font.pixelSize: Style.textmain
+        font.bold: true
+        verticalAlignment: Text.AlignVCenter
+        horizontalAlignment: Text.AlignHCenter
+    }
+
+    TapHandler {
+        gesturePolicy: TapHandler.WithinBounds
+        enabled: root.enabled
+        onTapped: {
+            if(popmenu.visible) {
+                popmenu.close();
+            } else {
+                popmenu.open();
+            }
+        }
+    }
+    HoverHandler {
+        id: hoverArea
+    }
+   
+    // 弹出菜单
+    Popup {
+        id: popmenu
+        x: 0
+        y: root.height + 6
+        z: 10
+        width: root.width
+        height: root.model.length * 36 + 6
+        padding: 3
+        margins: 0
+        enter: Transition {
+            NumberAnimation { property: "opacity"; duration: 240; from: 0.0; to: 1.0; easing.type: Easing.OutExpo }
+            NumberAnimation { property: "scale"; duration: 240; from: 0.6; to: 1.0; easing.type: Easing.OutExpo }
+        }
+        exit: Transition {
+            NumberAnimation { property: "opacity"; duration: 120; to: 0.0 }
+            NumberAnimation { property: "scale"; duration: 120; to: 0.8 }
+        }
+        transformOrigin: Popup.Top
+
+        background: Rectangle {
+            id: menuCard
+            color: Theme.primaryColor
+            radius: root.cardRadius
+            RectangularShadow {
+                anchors.fill: parent
+                z: -1
+                offset.x: 5
+                offset.y: 5
+                radius: root.cardRadius
+                blur: 24
+                spread: 0
+                color: Theme.shadowColor
+            }
+        }
+
+        contentItem: Column {
+            id: dropList
+            Repeater {
+                model: root.model
+                delegate: Rectangle {
+                    Behavior on color { ColorAnimation { duration: 80 } }
+                    id: dropDele
+                    width: dropList.width
+                    height: 36
+                    color: root.choice === dropDele.index ? Theme.themeColor : "transparent"
+                    radius: root.cardRadius - 2
+                    required property string modelData
+                    required property int index
+                    Text {
+                        text: dropDele.modelData
+                        color: root.choice === dropDele.index ? Theme.primaryColor : Theme.textColor
+                        font.pixelSize: Style.textmain
+                        anchors.verticalCenter: dropDele.verticalCenter
+                        x: 12
+                    }
+                
+                    Rectangle {
+                        id: hover
+                        color: Theme.hoverColor
+                        anchors.fill: parent
+                        radius: root.cardRadius
+                        opacity: delArea.hovered ? 1 : 0
+                        visible: opacity > 0
+                        Behavior on opacity { NumberAnimation { duration: 80 } }
+                    }
+                    TapHandler {
+                        gesturePolicy: TapHandler.WithinBounds
+                        onTapped: {
+                            root.transformed(dropDele.index);
+                            popmenu.close();
+                        }
+                    }
+                    HoverHandler {
+                        id: delArea
+                    }
+                }
+            }
+        }
+    }
+}

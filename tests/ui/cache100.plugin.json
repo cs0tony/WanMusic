@@ -1,0 +1,8 @@
+{
+  "id": "aurora-radio",
+  "name": "CACHE100",
+  "version": "1.0.0",
+  "main": "index.js",
+  "permissions": {},
+  "navigation": [{ "builtin": "home" }]
+}

@@ -1,0 +1,10 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- The type eraser runs inside the sandbox, which lets the host read nothing
+     but itself and the plugin, so its scripts are part of the binary. -->
+<RCC>
+    <qresource prefix="/ts-erase">
+        <file alias="index.js">vendor/ts-blank-space/index.js</file>
+        <file alias="blank-string.js">vendor/ts-blank-space/blank-string.js</file>
+        <file alias="typescript.js">vendor/ts-blank-space/typescript.js</file>
+    </qresource>
+</RCC>

@@ -1,0 +1,15 @@
+{
+  "id": "aurora-radio",
+  "name": "TC44 离线测试",
+  "version": "1.0.0",
+  "main": "index.js",
+  "permissions": {},
+  "navigation": [
+    { "builtin": "home" },
+    { "page": "daily", "title": "每日推荐" },
+    { "page": "discover", "title": "发现音乐" },
+    { "page": "charts", "title": "排行榜" },
+    { "builtin": "stations", "title": "私人FM" },
+    { "builtin": "liked" }
+  ]
+}

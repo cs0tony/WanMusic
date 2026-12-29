@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Modified for WanMusic. -->
+<component type="desktop-application">
+  <id>io.github.WanMusicProject.WanMusic</id>
+
+  <name>WanMusic</name>
+  <summary>A desktop music player built with Qt Widgets</summary>
+
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+
+  <developer id="io.github.WanMusicProject">
+    <name>WanMusic Contributors</name>
+  </developer>
+
+  <description>
+    <p>
+      WanMusic is a native desktop music player built with C++20 and Qt Widgets.
+      The lyrics view uses Qt Quick for timed text and background effects.
+    </p>
+    <ul>
+      <li>Local library scanning with tag and embedded-lyrics support</li>
+      <li>FFmpeg-based decoding with a custom audio pipeline and equalizer</li>
+      <li>Synced lyrics view with shader-driven background effects</li>
+      <li>Playlists, favourites, queue management and a system tray player</li>
+      <li>WebDAV streaming and installable music sources and lyrics interfaces</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">io.github.WanMusicProject.WanMusic.desktop</launchable>
+</component>

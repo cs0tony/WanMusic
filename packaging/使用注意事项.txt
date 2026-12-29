@@ -1,0 +1,7 @@
+WanMusic Linux 便携包
+
+解压后在目录中运行 ./run.sh，保留 bin/WanMusic 和 bin/WanMusicPluginHost 的相对位置。
+主程序需要系统安装 Qt 6.12.1 兼容的 Qt Quick、Multimedia、SQL、SQLite、SVG、TLS 与平台插件。
+如使用 Qt 官方安装器，可设置 QT_LIBDIR 指向所选套件的 lib 目录。
+系统还需 OpenSSL 3 和 zlib。Linux 持久保存登录需要 secret-tool 及已解锁的 Secret Service。
+平台插件需要单独安装授权，不随播放器分发。
