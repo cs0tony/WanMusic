@@ -12,7 +12,15 @@
 
 ## 三平台验证
 
-向 `main` 提交拉取请求、推送到 `main` 或手动运行 [WanMusic desktop verification](../.github/workflows/ci.yml) 时，三个平台并行构建并验收。此入口传入 `verify_only: true`，只在日志中显示校验值，运行结束后不保留安装包。
+向 `main` 提交拉取请求、推送到 `main` 或手动运行 [WanMusic desktop verification](../.github/workflows/ci.yml) 时，三个平台并行验证。此入口传入 `verify_only: true`，不上传安装包。
+
+| 触发场景 | 检查范围 |
+| --- | --- |
+| 普通拉取请求 | `--quick` 模式。各平台只编译一次桌面程序，运行宿主测试、图标校验、启动、IPC 重连和单实例转发检查，跳过打包与安装验收 |
+| 涉及打包、工作流、CMake、Windows 图标模板或许可材料的拉取请求 | 完整构建、打包和校验，Windows 和 Linux 还会执行安装验收 |
+| 推送到 `main`、手动验证、单平台构建或发布 | 同样执行完整流程 |
+
+仅当能确认拉取请求的合并提交和变更范围时才启用快速模式。Windows 快速模式在一次性 GitHub 托管环境中检查用户目录和注册表后，从构建目录直接启动应用，不运行安装器。macOS 和 Linux 通过带自检功能的构建验证启动与 IPC。
 
 三个平台共用 [桌面构建步骤](../.github/workflows/desktop.yml)。各任务从干净检出构建，仓库权限只读，检出不保留凭证。单独构建和三平台验证都不会创建 Release、打标签或调用外部签名服务。
 

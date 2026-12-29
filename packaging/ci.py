@@ -13,9 +13,23 @@ def run(*args):
     subprocess.run(args, cwd=ROOT, check=True)
 
 
+def check_windows_startup(binary, qt):
+    # Windows shell registration uses the actual user profile even with a temporary HOME.
+    from windows import installer_gate
+    if installer_gate.hosted_qt() != qt:
+        raise RuntimeError('Expected the Qt kit from this job')
+    installer_gate.preflight()
+    env = dict(os.environ, QT_QPA_PLATFORM_PLUGIN_PATH=str(qt / 'plugins/platforms'),
+               QT_PLUGIN_PATH=str(qt / 'plugins'), QML_IMPORT_PATH=str(qt / 'qml'))
+    subprocess.run([sys.executable, 'tests/lifecycle.py', binary], cwd=ROOT, env=env,
+                   check=True, timeout=120)
+
+
 def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument('--qt-root', type=Path, required=True)
+    parser.add_argument('--quick', action='store_true',
+                        help='Check desktop startup and IPC without packaging (hosted CI only on Windows)')
     parser.add_argument('--components', action='store_true',
                         help='Also build and run API, lyrics extension and music source tests')
     options = parser.parse_args()
@@ -58,8 +72,7 @@ def main():
 
     host = build('plugin-host', 'host', '-DBUILD_TESTING=ON')
     if os.name == 'nt':
-        # The process test starts a child with only its own directory and System32 on PATH.
-        # Deploy to this standalone build too, before any desktop packaging takes place.
+        # Deploy the host independently of the desktop build.
         run(qt / 'bin/windeployqt.exe', '--release', '--compiler-runtime', '--no-translations',
             '--no-opengl-sw', host / 'WanMusicPluginHost.exe')
     run('ctest', '--test-dir', host, '--output-on-failure', '--no-tests=error')
@@ -76,7 +89,12 @@ def main():
     if os.name != 'nt':
         checks = build('.', 'desktop-tests', *desktop_flags, '-DWANMUSIC_ENABLE_UI_TESTS=ON')
         run(sys.executable, 'tests/lifecycle.py', checks / binary, '--self-tests')
+        if options.quick:
+            return
     app = build('.', 'desktop', *desktop_flags, '-DWANMUSIC_ENABLE_UI_TESTS=OFF')
+    if options.quick:
+        check_windows_startup(app / binary, qt)
+        return
     if os.name != 'nt':
         run(sys.executable, 'tests/lifecycle.py', app / binary)
     run(sys.executable, 'packaging/package.py', '--build', app, '--qt', qt,

@@ -170,8 +170,7 @@ def check_registration(app, version, shortcuts, lookup=registry):
             'Unexpected shell registration')
 
 
-def main():
-    require(sys.argv[1:] == ['--verify-github-hosted'], 'This check is only for the installer CI step')
+def hosted_qt():
     require_runner(os.environ, sys.platform)
     require(not hasattr(ctypes.WinDLL('ntdll'), 'wine_get_version'), 'A native Windows runner is required')
     require(ROOT == Path(os.environ['GITHUB_WORKSPACE']).resolve(), 'Not in the current checkout')
@@ -180,10 +179,15 @@ def main():
     require(temp.is_dir() and temp.name.lower() == '_temp', 'Unexpected Actions temporary directory')
     drivers = list((temp / 'Qt' / os.environ['QT_VERSION']).glob('*/plugins/platforms/qoffscreen.dll'))
     require(len(drivers) == 1, 'Expected one offscreen Qt driver')
-    qt = drivers[0].parents[2]
+    return drivers[0].parents[2]
+
+
+def main():
+    require(sys.argv[1:] == ['--verify-github-hosted'], 'This check is only for the installer CI step')
+    qt = hosted_qt()
     setup, version = installer(ROOT / 'build/dist')
     shortcuts, data = preflight()
-    work = Path(tempfile.mkdtemp(prefix='wan-installer-', dir=temp))
+    work = Path(tempfile.mkdtemp(prefix='wan-installer-', dir=os.environ['RUNNER_TEMP']))
     app = work / 'Application'
     previous = baseline(work)
     # No recursive cleanup, no registry-derived commands. On failure the disposable

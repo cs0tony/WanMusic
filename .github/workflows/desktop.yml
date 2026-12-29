@@ -36,7 +36,25 @@ jobs:
         run: throw "Windows verification requires a disposable GitHub-hosted runner"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
           persist-credentials: false
+
+      - name: Select checks for the pull request
+        id: scope
+        if: github.event_name == 'pull_request' && !inputs.upload
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # Only skip packaging for a known merge commit with no packaging changes.
+          if [[ "$(git rev-parse HEAD^1)" == "$BASE_SHA" && "$(git rev-parse HEAD^2)" == "$HEAD_SHA" ]] &&
+             git diff --quiet --no-renames HEAD^1 HEAD -- \
+               .github/workflows/ .github/actions/ packaging/ cmake/ '**/CMakeLists.txt' CMakeLists.txt \
+               icon.rc.in licenses/ LICENSE NOTICE THIRD_PARTY_NOTICES.md; then
+            echo "quick=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
@@ -79,7 +97,7 @@ jobs:
         shell: msys2 {0}
         run: echo "WAN_WINDOWS_DEPS=$(cygpath -m /clang64)" >> "$GITHUB_ENV"
       - name: Install Inno Setup
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && steps.scope.outputs.quick != 'true'
         shell: pwsh
         run: choco install innosetup --no-progress -y
 
@@ -107,22 +125,30 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'LLVM-MinGW extraction failed' }
           & (Join-Path $tools "$name/bin/clang.exe") --version
 
-      - name: Build Widgets player and host, run tests, verify staged installer
+      - name: Build and test desktop startup without packaging
+        if: steps.scope.outputs.quick == 'true'
+        env:
+          WAN_INSTALLER_JOB: ${{ runner.environment }}-${{ github.run_id }}-${{ github.run_attempt }}
+        run: python packaging/ci.py --qt-root "${{ runner.temp }}/Qt" --quick
+
+      - name: Build, test and package the desktop application
+        if: steps.scope.outputs.quick != 'true'
         run: python packaging/ci.py --qt-root "${{ runner.temp }}/Qt"
 
       - name: Verify isolated DEB installation, repair and removal
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && steps.scope.outputs.quick != 'true'
         timeout-minutes: 8
         run: python -I packaging/linux/deb_gate.py
 
       - name: Check Windows install, upgrade, repair, startup and uninstall
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && steps.scope.outputs.quick != 'true'
         timeout-minutes: 12
         env:
           WAN_INSTALLER_JOB: ${{ runner.environment }}-${{ github.run_id }}-${{ github.run_attempt }}
         run: python -I packaging/windows/installer_gate.py --verify-github-hosted
 
       - name: Verify installer and SHA256SUMS
+        if: steps.scope.outputs.quick != 'true'
         shell: python
         run: |
           import hashlib
