@@ -1,0 +1,131 @@
+name: Release（一键发布）
+run-name: Release ${{ inputs.tag }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '版本标签，需与 CMake 版本匹配，例如 v0.1.0 或 v0.1.0-rc.1'
+        type: string
+        required: true
+      title:
+        description: '发布标题，留空使用版本标签'
+        type: string
+      notes:
+        description: '发布说明，留空自动生成'
+        type: string
+      draft:
+        description: '保存为草稿，确认后手动发布'
+        type: boolean
+        default: true
+      prerelease:
+        description: '标记为预发布'
+        type: boolean
+        default: false
+      download_proxy:
+        description: '可选的 HTTPS 下载代理前缀，仅用于运行摘要中的加速链接'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ inputs.tag }}
+  DOWNLOAD_PROXY: ${{ inputs.download_proxy }}
+
+jobs:
+  check:
+    name: Check release inputs
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: python3 packaging/release.py --check
+
+  linux:
+    needs: check
+    uses: ./.github/workflows/build-linux.yml
+    with:
+      verify_only: false
+
+  macos:
+    needs: check
+    uses: ./.github/workflows/build-macos.yml
+    with:
+      verify_only: false
+
+  windows:
+    needs: check
+    uses: ./.github/workflows/build-windows.yml
+    with:
+      verify_only: false
+
+  publish:
+    name: Verify installers and create release
+    needs: [linux, macos, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: WanMusic-*
+          path: artifacts
+          merge-multiple: false
+
+      - name: Verify each package and combine checksums
+        run: python3 packaging/release.py --assemble
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TITLE: ${{ inputs.title }}
+          NOTES: ${{ inputs.notes }}
+          DRAFT: ${{ inputs.draft }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tags=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[].tag_name')
+          if grep -Fxq -- "$TAG" <<< "$tags"; then
+            echo "::error::已存在 $TAG 的 Release 或草稿，请在 Releases 中检查。"
+            exit 1
+          fi
+
+          args=(--title "${TITLE:-$TAG}")
+          if git show-ref --verify --quiet "refs/tags/$TAG"; then
+            if [[ $(git rev-parse "refs/tags/$TAG^{commit}") != "$GITHUB_SHA" ]]; then
+              echo "::error::$TAG 指向其他提交，已停止发布。"
+              exit 1
+            fi
+            args+=(--verify-tag)
+          else
+            args+=(--target "$GITHUB_SHA")
+          fi
+          if [[ -n $NOTES ]]; then args+=(--notes "$NOTES"); else args+=(--generate-notes); fi
+          if [[ $DRAFT == true ]]; then args+=(--draft); fi
+          if [[ $PRERELEASE == true ]]; then args+=(--prerelease); fi
+          url=$(gh release create "$TAG" release/* "${args[@]}")
+          {
+            echo "## [WanMusic $TAG]($url)"
+            if [[ $DRAFT == true ]]; then echo "草稿发布后，以下下载链接才会生效。"; fi
+            echo
+            for path in release/*; do
+              name=${path##*/}
+              raw="$GITHUB_SERVER_URL/$GH_REPO/releases/download/$TAG/$name"
+              printf -- '- [%s](%s)' "$name" "$raw"
+              if [[ -n $DOWNLOAD_PROXY ]]; then printf ' · [加速下载](%s/%s)' "${DOWNLOAD_PROXY%/}" "$raw"; fi
+              echo
+            done
+          } >> "$GITHUB_STEP_SUMMARY"

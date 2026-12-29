@@ -14,7 +14,15 @@
 
 向 `main` 提交拉取请求、推送到 `main` 或手动运行 [WanMusic desktop verification](../.github/workflows/ci.yml) 时，三个平台并行构建并验收。此入口传入 `verify_only: true`，只在日志中显示校验值，运行结束后不保留安装包。
 
-三个平台共用 [桌面构建步骤](../.github/workflows/desktop.yml)。各任务从干净检出构建，仓库权限只读，检出不保留凭证。工作流不会创建 Release、打标签或调用外部签名服务。
+三个平台共用 [桌面构建步骤](../.github/workflows/desktop.yml)。各任务从干净检出构建，仓库权限只读，检出不保留凭证。单独构建和三平台验证都不会创建 Release、打标签或调用外部签名服务。
+
+## 一键发布
+
+1. 在 GitHub 的 **Actions** 页面选择 [Release（一键发布）](../.github/workflows/release.yml)，点击 **Run workflow**，选择要发布的分支。
+2. 填写与根目录 `CMakeLists.txt` 版本一致的标签，例如 `v0.1.0`。支持 `v0.1.0-rc.1` 等后缀，预发布请同时勾选 `prerelease`。标题留空时使用标签，说明留空时由 GitHub 自动生成。
+3. 默认勾选 `draft`，运行完成后在 **Releases** 检查草稿并手动发布。取消勾选会在验收通过后直接发布。可选的 `download_proxy` 仅在运行摘要中生成额外的下载链接。
+
+工作流并行调用三个平台的独立构建，分别核对安装包文件名和 SHA-256，再将 EXE、DMG、DEB 和一份合并的 `SHA256SUMS` 添加到 Release。只有发布任务具有仓库写权限。新标签以本次运行的提交为目标。已有标签指向其他提交，或同名 Release 或草稿已存在时，工作流会停止，保留原有附件。公开发布前请核对[第三方说明](../THIRD_PARTY_NOTICES.md)和各平台的签名情况。
 
 ## 构建与验证
 
