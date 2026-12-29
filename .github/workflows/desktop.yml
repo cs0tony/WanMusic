@@ -27,6 +27,8 @@ jobs:
     timeout-minutes: 90
     env:
       QT_VERSION: '6.12.1'
+      # Windows may default to cp1252 when Python writes to the Actions log.
+      PYTHONIOENCODING: 'utf-8'
       WANMUSIC_TEST_MODE: '1'
       CMAKE_BUILD_PARALLEL_LEVEL: '3'
     steps:
