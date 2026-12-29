@@ -17,10 +17,11 @@
 | 触发场景 | 检查范围 |
 | --- | --- |
 | 普通拉取请求 | `--quick` 模式。各平台只编译一次桌面程序，运行宿主测试、图标校验、启动、IPC 重连和单实例转发检查，跳过打包与安装验收 |
-| 涉及打包、工作流、CMake、Windows 图标模板或许可材料的拉取请求 | 完整构建、打包和校验，Windows 和 Linux 还会执行安装验收 |
-| 推送到 `main`、手动验证、单平台构建或发布 | 同样执行完整流程 |
+| 涉及打包、工作流、CMake、Windows 图标模板或许可材料的拉取请求，以及无法确认变更范围的拉取请求 | 构建、启动和 IPC 检查、打包、SHA-256 校验，跳过安装验收 |
+| 推送到 `main`、手动验证、单平台构建 | 同样打包并校验，跳过安装验收。单平台构建还会上传安装包 |
+| 一键发布（含草稿和预发布） | 构建、打包并校验，Windows 和 Linux 还要通过安装验收才能发布 |
 
-仅当能确认拉取请求的合并提交和变更范围时才启用快速模式。Windows 快速模式在一次性 GitHub 托管环境中检查用户目录和注册表后，从构建目录直接启动应用，不运行安装器。macOS 和 Linux 通过带自检功能的构建验证启动与 IPC。
+Windows 在一次性 GitHub 托管环境中检查用户目录和注册表后，再启动应用验证 IPC。快速模式从构建目录启动，日常打包从暂存目录启动，一键发布从安装目录启动。macOS 和 Linux 通过带自检功能的构建验证启动与 IPC。
 
 三个平台共用 [桌面构建步骤](../.github/workflows/desktop.yml)。各任务从干净检出构建，仓库权限只读，检出不保留凭证。单独构建和三平台验证都不会创建 Release、打标签或调用外部签名服务。
 
@@ -67,7 +68,7 @@ python3 packaging/package.py --build build/local --qt "$QT" \
 
 本地 `packaging/ci.py` 和 `packaging/package.py` 在 Windows 上只构建安装包、检查文件和运行宿主帮助命令。开发机不会因打包启动桌面应用或执行安装、卸载。可单独执行 `python packaging/windows/test_installer_gate.py`，它用临时文件和模拟调用测试拒绝条件与执行顺序。
 
-工作流在 Windows 打包完成后单独运行 [安装器验收](windows/installer_gate.py)。脚本要求 [GitHub 托管运行器](https://docs.github.com/en/actions/reference/workflows-and-actions/variables)、当前作业编号、尝试次数和工作区匹配，拒绝 Wine 和自托管运行器。发现已有注册项、安装目录、数据目录、快捷方式、运行进程或路径重定向时中止。只接受当前工作区中唯一且摘要匹配的 Inno 安装包。
+仅一键发布工作流传入 `verify_install: true`，在 Windows 打包完成后运行[安装器验收](windows/installer_gate.py)。脚本要求 [GitHub 托管运行器](https://docs.github.com/en/actions/reference/workflows-and-actions/variables)、当前作业编号、尝试次数和工作区匹配，拒绝 Wine 和自托管运行器。发现已有注册项、安装目录、数据目录、快捷方式、运行进程或路径重定向时中止。只接受当前工作区中唯一且摘要匹配的 Inno 安装包。
 
 1. 在运行器临时目录中，用同一 Inno 配方和本次生成的两个可执行文件构造精简的 0.0.0 测试基线。该基线模拟旧版安装记录，不代表测试过真实历史版本。
 2. 升级到本次完整安装包，再同版重装。每次核对版本、安装位置、唯一卸载程序、开始菜单和桌面快捷方式、AppUserModelId 与图标路径。使用一次性用户配置目录中的随机标记核对数据保留。
@@ -75,7 +76,7 @@ python3 packaging/package.py --build build/local --qt "$QT" \
 
 ## Linux DEB 安装验收
 
-Linux 托管运行器完成打包后单独运行 [DEB 验收](linux/deb_gate.py)。该入口拒绝 root，只接受当前检出生成的唯一 `wanmusic_<版本>_amd64.deb`。先核对 SHA256SUMS、包名、版本、架构和归档成员，再交给 dpkg。控制归档只能含 control。维护脚本、触发器、路径越界、特殊设备和不安全链接都会使任务失败。
+仅一键发布工作流在 Linux 打包后运行 [DEB 验收](linux/deb_gate.py)。该入口拒绝 root，只接受当前检出生成的唯一 `wanmusic_<版本>_amd64.deb`。先核对 SHA256SUMS、包名、版本、架构和归档成员，再交给 dpkg。控制归档只能含 control。维护脚本、触发器、路径越界、特殊设备和不安全链接都会使任务失败。
 
 安装、同版重装和移除都由普通用户执行。[dpkg 的 --root、--admindir、--log 参数](https://manpages.debian.org/bookworm/dpkg/dpkg.1.en.html) 将文件、数据库和日志指向同一个新建临时目录。空数据库使用 `--force-not-root`、`--force-depends` 和 `--no-triggers`，只验收离线文件事务，不安装依赖、不更新系统桌面缓存。脚本检查两个 ELF 程序的架构、内容和可执行权限，核对桌面命令、图标和包状态。重装前删除测试根内的宿主文件，重装后检查它已恢复。移除后核对包内文件全部消失。用户资料、另一应用和其他桌面入口的标记应在三个步骤中始终保留。
 

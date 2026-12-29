@@ -182,6 +182,12 @@ def hosted_qt():
     return drivers[0].parents[2]
 
 
+def preflight_startup(qt):
+    # Windows shell registration uses the real user profile even with a temporary HOME.
+    require(hosted_qt() == qt, 'Expected the Qt kit from this job')
+    preflight()
+
+
 def main():
     require(sys.argv[1:] == ['--verify-github-hosted'], 'This check is only for the installer CI step')
     qt = hosted_qt()

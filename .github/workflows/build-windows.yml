@@ -5,7 +5,11 @@ on:
   workflow_call:
     inputs:
       verify_only:
-        description: Run all checks without uploading the package
+        description: Run CI checks without uploading the package
+        type: boolean
+        default: false
+      verify_install:
+        description: Test the Windows installer before release
         type: boolean
         default: false
 
@@ -19,3 +23,4 @@ jobs:
       host: windows
       arch: win64_llvm_mingw
       upload: ${{ !inputs.verify_only }}
+      verify_install: ${{ inputs.verify_install == true }}

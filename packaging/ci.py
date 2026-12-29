@@ -14,11 +14,8 @@ def run(*args):
 
 
 def check_windows_startup(binary, qt):
-    # Windows shell registration uses the actual user profile even with a temporary HOME.
     from windows import installer_gate
-    if installer_gate.hosted_qt() != qt:
-        raise RuntimeError('Expected the Qt kit from this job')
-    installer_gate.preflight()
+    installer_gate.preflight_startup(qt)
     env = dict(os.environ, QT_QPA_PLATFORM_PLUGIN_PATH=str(qt / 'plugins/platforms'),
                QT_PLUGIN_PATH=str(qt / 'plugins'), QML_IMPORT_PATH=str(qt / 'qml'))
     subprocess.run([sys.executable, 'tests/lifecycle.py', binary], cwd=ROOT, env=env,

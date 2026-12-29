@@ -70,8 +70,7 @@ def smoke(directory, windows_qt=None, *, qt=None):
             env['PATH'] = os.environ['SystemRoot'] + r'\System32'
         run(host, '--help', env=env, timeout=15, stdout=subprocess.DEVNULL)
         if os.name == 'nt' and windows_qt is None:
-            # Windows shell folders and HKCU do not follow HOME. Defer application
-            # startup until the hosted installer test has checked the user profile.
+            # Windows desktop startup requires a hosted runner and a clean profile.
             return
         if windows_qt is not None and (
                 env.get('GITHUB_ACTIONS') != 'true' or env.get('RUNNER_ENVIRONMENT') != 'github-hosted'):
@@ -214,7 +213,14 @@ def windows(build, qt, stage, dest, ver):
     for name in ('platforms/qwindows.dll', 'sqldrivers/qsqlite.dll', 'qml/QtQuick/qmldir'):
         require(runtime / name)
     audit(runtime)
-    smoke(runtime)
+    if os.environ.get('WAN_INSTALLER_JOB'):
+        from windows import installer_gate
+        installer_gate.preflight_startup(qt)
+        smoke(runtime, windows_qt=qt)
+        # Reject any logs or user data written alongside the executable during startup.
+        audit(runtime)
+    else:
+        smoke(runtime)
     compiler = shutil.which('ISCC') or Path(os.environ['ProgramFiles(x86)']) / 'Inno Setup 6/ISCC.exe'
     run(compiler, f'/DBuildDir={runtime}', f'/DMyAppVersion={ver}', f'/O{dest}',
         ROOT / 'packaging/windows/WanMusic.iss')

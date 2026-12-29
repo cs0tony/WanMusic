@@ -52,6 +52,7 @@ jobs:
     uses: ./.github/workflows/build-linux.yml
     with:
       verify_only: false
+      verify_install: true
 
   macos:
     needs: check
@@ -64,6 +65,7 @@ jobs:
     uses: ./.github/workflows/build-windows.yml
     with:
       verify_only: false
+      verify_install: true
 
   publish:
     name: Verify installers and create release

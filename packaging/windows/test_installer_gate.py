@@ -44,6 +44,15 @@ class InstallerGateTest(unittest.TestCase):
             run.assert_not_called()
             preflight.assert_not_called()
 
+    def test_startup_requires_matching_hosted_kit_and_clean_profile(self):
+        qt = self.root / 'Qt'
+        with patch.object(gate, 'hosted_qt', return_value=qt), patch.object(gate, 'preflight') as profile:
+            with self.assertRaises(RuntimeError):
+                gate.preflight_startup(self.root / 'other')
+            profile.assert_not_called()
+            gate.preflight_startup(qt)
+            profile.assert_called_once_with()
+
     def test_reject_existing_profile_or_registration(self):
         clean = lambda *a, **kw: None
         gate.require_clean([self.root / 'absent'], clean)
