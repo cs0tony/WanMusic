@@ -42,7 +42,7 @@ POSIX 环境可选用 `python3 tests/zero_platform.py "$BIN"` 验证本地播放
 cmake -DWANMUSIC_LICENSE_DIR="$PWD/build/license-check" -P cmake/InstallLicenses.cmake
 ```
 
-安装工作流见[打包说明](../packaging/README.md)。文件存在性检查不能确认每一项的授权范围，公开分发前仍需逐项查看[第三方说明](../THIRD_PARTY_NOTICES.md)。
+安装工作流见[打包说明](../packaging/README.md)。文件存在性检查不能替代授权核对，各组件的条款、来源与发布检查见[第三方组件与来源](../THIRD_PARTY_NOTICES.md)。
 
 ## 手工复核
 

@@ -396,13 +396,6 @@ qt6_add_qml_module(${PROJECT_NAME} # 默认导入项目的
         ${QML_COMPONENTS}
 
     RESOURCES
-        resources/window-bar/close.svg resources/window-bar/closed.svg
-        resources/window-bar/airplay.svg resources/window-bar/airplayd.svg
-        resources/window-bar/maximize.svg resources/window-bar/maximized.svg
-        resources/window-bar/minimize.svg resources/window-bar/minimized.svg
-        resources/window-bar/restore.svg resources/window-bar/restored.svg
-        resources/window-bar/return.svg resources/window-bar/returnd.svg
-        resources/window-bar/setting.svg resources/window-bar/settingd.svg
         resources/icon.ico
         resources/icon.png
         resources/app/icon-macos-canvas-modern.png

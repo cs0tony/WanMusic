@@ -1,11 +1,6 @@
 # WanMusic 第三方组件与来源
 
-WanMusic 基于 QueMusic 提交 `876c555b271c28167b17f6d2087168e46565638f`，修改了桌面界面、音乐源宿主和打包流程等。项目根目录保留 [Apache License 2.0](LICENSE) 和 [QueMusic 原始声明](NOTICE)。原声明中的组件清单、构建配置和提供目标文件的承诺仅涉及 QueMusic。以下列出 WanMusic 的依赖和待核实事项，第三方材料适用各自的条款。
-
-## 需要单独核实的来源
-
-- `LocalLibraryModel.cpp` 的歌手分隔与 `PluginCenterPage.cpp` 的插件选项去重和常见公开惯用法形态相近，分发前可结合实现再复核。音乐源接口按 mygo-music 插件协议对接。
-- QueMusic 的 NOTICE 记载使用了 [Qt6_QWindowKit_QML_demo](https://github.com/qiuliw/Qt6_QWindowKit_QML_demo)，并注明作者未指定许可。需确认 WanMusic 中保留的相关实现、图标、图片和动画素材的来源与授权。QWindowKit 的许可仅说明该库本身的条款。
+WanMusic 基于 QueMusic 提交 `876c555b271c28167b17f6d2087168e46565638f`，修改了桌面界面、音乐源宿主和打包流程等。项目根目录保留 [Apache License 2.0](LICENSE) 和 [QueMusic 原始声明](NOTICE)。原声明中的组件清单、构建配置和提供目标文件的承诺仅涉及 QueMusic。以下列出 WanMusic 的依赖和发布检查项，第三方材料适用各自的条款。
 
 ## 程序与运行库
 

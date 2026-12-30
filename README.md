@@ -58,6 +58,6 @@ cmake --build build/local --parallel 4
 
 ## 许可与致谢
 
-感谢 [QueMusic](https://github.com/cs0tony/QueMusic) 提供项目基础，以及 Qt、QWindowKit、TagLib、FFmpeg、QuickJS-NG 和其他依赖的维护者。
+感谢 [QueMusic](https://github.com/cs0tony/QueMusic) 及其上游仓库 [QueMusic](https://github.com/BroNekoX/QueMusic) 提供项目基础，以及 Qt、QWindowKit、TagLib、FFmpeg、QuickJS-NG 和其他依赖的维护者。
 
-仓库保留 [Apache License 2.0](LICENSE) 和[上游声明](NOTICE)。第三方代码、字体、图片等适用各自的许可。公开分发前还需核对部分代码、素材的授权和实际运行库，详见[第三方组件与待核实事项](THIRD_PARTY_NOTICES.md)。
+仓库保留 [Apache License 2.0](LICENSE) 和[上游声明](NOTICE)。第三方代码、字体、图标等适用各自的许可，详见[第三方组件与来源](THIRD_PARTY_NOTICES.md)。

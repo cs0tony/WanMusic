@@ -6,7 +6,7 @@ WanMusic 以 [QueMusic 的源代码快照](https://github.com/cs0tony/QueMusic/t
 
 - 基本未改的源文件保留原声明。仍含上游实现的修改文件保留适用的版权信息，并标明修改。SPDX 标识说明许可，修改声明说明改动，两者都不代表新增一名作者。分发要求见 [Apache 2.0 第 4 条](https://www.apache.org/licenses/LICENSE-2.0#redistribution)。
 - 判断来源时应检查首次引入、改名、拆分和实际实现。例如 `cpp/extensions/` 沿用了原插件存储和市场中的部分逻辑，`lyricsui/DefaultLyricOptions.qml` 含原歌词界面的选项，不能只看路径判断。独立编写的 Widgets 代码与测试按各自历史记录归属。
-- 桌面外观和操作习惯的借鉴与插件协议兼容分别记录。插件接入见[开发文档](DEVELOPMENT.md)。许可审查事项见[第三方说明](../THIRD_PARTY_NOTICES.md)。
+- 桌面外观和操作习惯的借鉴与插件协议兼容分别记录。插件接入见[开发文档](DEVELOPMENT.md)。第三方材料条款见[第三方说明](../THIRD_PARTY_NOTICES.md)。
 
 ## 固定依赖
 

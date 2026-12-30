@@ -11,7 +11,7 @@
 
 ## 音乐源插件
 
-按 mygo-music 的插件约定组织音乐源。`cpp/sources/SourceManifest.cpp` 读取 `plugin.json` 并解析插件 ID、版本、能力与入口。未指定 `main` 时入口为 `index.js`。安装与更新由 `SourceInstaller` 管理，`SourceSession` 通过本机通道连接 `WanMusicPluginHost`。宿主使用 QuickJS-NG 运行插件。运行时支持的接口以 [宿主源码](../plugin-host/) 和相应测试为准。
+按 [mygo-music](https://github.com/egoist/mygo-music) 的插件约定组织音乐源。`cpp/sources/SourceManifest.cpp` 读取 `plugin.json` 并解析插件 ID、版本、能力与入口。未指定 `main` 时入口为 `index.js`。安装与更新由 `SourceInstaller` 管理，`SourceSession` 通过本机通道连接 `WanMusicPluginHost`。宿主使用 QuickJS-NG 运行插件。运行时支持的接口以 [宿主源码](../plugin-host/) 和相应测试为准。
 
 排查插件时先确认宿主与主程序位于同一目录，再分别检查清单解析和真实宿主会话。测试时使用临时目录和离线夹具，避免在仓库中保存账号、令牌、缓存或用户配置。
 
