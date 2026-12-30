@@ -9,6 +9,7 @@
 #include "widgets/local/LocalLibraryPages.h"
 
 #include <QApplication>
+#include <QFocusEvent>
 #include <QGraphicsDropShadowEffect>
 #include <QInputMethodEvent>
 #include <QKeyEvent>
@@ -49,6 +50,12 @@ public:
                          painter.fontMetrics().elidedText(text(), Qt::ElideRight, box.width()));
     }
 };
+
+bool isDirectFocus(Qt::FocusReason reason)
+{
+    return reason == Qt::MouseFocusReason || reason == Qt::TabFocusReason
+        || reason == Qt::BacktabFocusReason || reason == Qt::ShortcutFocusReason;
+}
 } // namespace
 
 SearchSuggestions::SearchSuggestions(QWSearchInput *input, LocalLibraryContainer *library, QWidget *host)
@@ -78,7 +85,10 @@ SearchSuggestions::SearchSuggestions(QWSearchInput *input, LocalLibraryContainer
     m_delay.setInterval(220);
     connect(&m_delay, &QTimer::timeout, this, &SearchSuggestions::fetch);
     connect(SourceCatalog::instance(), &SourceCatalog::changed, this, &SearchSuggestions::updateCapability);
-    connect(input, &QLineEdit::textEdited, this, &SearchSuggestions::open);
+    connect(input, &QLineEdit::textEdited, this, [this] {
+        m_searchActive = true;
+        open();
+    });
     input->installEventFilter(this);
 }
 
@@ -134,9 +144,17 @@ void SearchSuggestions::dismiss()
     hide();
 }
 
+void SearchSuggestions::endSearch()
+{
+    m_searchActive = false;
+    dismiss();
+    if (m_input && m_input->hasFocus())
+        m_input->clearFocus();
+}
+
 void SearchSuggestions::open()
 {
-    if (!m_input || !m_input->hasFocus() || m_input->composing())
+    if (!m_searchActive || !m_input || !m_input->hasFocus() || m_input->composing())
         return;
     const QString query = m_input->text().trimmed();
     if (isVisible() && query == m_query)
@@ -320,6 +338,7 @@ bool SearchSuggestions::handleKey(QKeyEvent *key)
     if (key->type() == QEvent::ShortcutOverride)
         return true;
     if (arrow) {
+        m_searchActive = true;
         open();
         if (isVisible()) {
             const int n = m_values.size();
@@ -345,13 +364,28 @@ bool SearchSuggestions::eventFilter(QObject *target, QEvent *event)
     if (target == m_input) {
         if (type == QEvent::KeyPress || type == QEvent::ShortcutOverride)
             return handleKey(static_cast<QKeyEvent *>(event));
-        if (type == QEvent::FocusIn || (type == QEvent::MouseButtonPress
-            && static_cast<QMouseEvent *>(event)->button() == Qt::LeftButton))
+        if (type == QEvent::FocusIn) {
+            if (isDirectFocus(static_cast<QFocusEvent *>(event)->reason())) {
+                m_searchActive = true;
+                open();
+            } else if (!m_searchActive) {
+                QTimer::singleShot(0, this, [this] {
+                    if (!m_searchActive && m_input && m_input->hasFocus())
+                        m_input->clearFocus();
+                });
+            }
+        } else if (type == QEvent::MouseButtonPress
+                   && static_cast<QMouseEvent *>(event)->button() == Qt::LeftButton) {
+            m_searchActive = true;
             open();
-        else if (type == QEvent::FocusOut || type == QEvent::Hide
-                 || (type == QEvent::InputMethod
-                     && !static_cast<QInputMethodEvent *>(event)->preeditString().isEmpty()))
+            QTimer::singleShot(0, this, [this] { open(); });
+        } else if (type == QEvent::FocusOut || type == QEvent::Hide) {
+            m_searchActive = false;
             dismiss();
+        } else if (type == QEvent::InputMethod
+                   && !static_cast<QInputMethodEvent *>(event)->preeditString().isEmpty()) {
+            dismiss();
+        }
     }
     if (!isVisible())
         return false;
@@ -362,9 +396,9 @@ bool SearchSuggestions::eventFilter(QObject *target, QEvent *event)
     } else if (type == QEvent::MouseButtonPress && target->isWidgetType()) {
         auto *w = static_cast<QWidget *>(target);
         if (w != m_input && !m_input->isAncestorOf(w) && w != this && !isAncestorOf(w))
-            dismiss();
+            endSearch();
     } else if (target == window() && type == QEvent::WindowDeactivate) {
-        dismiss();
+        endSearch();
     } else if ((target == parentWidget() || target == m_input || target == m_input->parentWidget())
                && (type == QEvent::Move || type == QEvent::Resize)) {
         place();

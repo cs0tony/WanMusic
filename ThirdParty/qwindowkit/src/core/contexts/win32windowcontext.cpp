@@ -1112,7 +1112,7 @@ namespace QWK {
             // though this solution seems perfect, I really don't know why it works. The following
             // hack is totally based on experiments.
             static constexpr const MARGINS margins = {65536, 0, 0, 0};
-            apis.pDwmExtendFrameIntoClientArea(hwnd, &margins);
+            return apis.pDwmExtendFrameIntoClientArea(hwnd, &margins);
         };
         const auto &restoreMargins = [this, &apis, hwnd]() {
             auto margins = qmargins2margins(
@@ -1177,33 +1177,40 @@ namespace QWK {
             if (!isWin11OrGreater()) {
                 return false;
             }
+            HRESULT result = S_OK;
             if (attribute.toBool()) {
-                extendMargins();
+                if (FAILED(extendMargins()))
+                    return false;
                 if (isWin1122H2OrGreater()) {
                     // Use official DWM API to enable Mica, available since Windows 11 22H2
                     // (10.0.22621).
                     const _DWM_SYSTEMBACKDROP_TYPE backdropType = _DWMSBT_MAINWINDOW;
-                    apis.pDwmSetWindowAttribute(hwnd, _DWMWA_SYSTEMBACKDROP_TYPE, &backdropType,
-                                                sizeof(backdropType));
+                    result = apis.pDwmSetWindowAttribute(hwnd, _DWMWA_SYSTEMBACKDROP_TYPE,
+                                                         &backdropType, sizeof(backdropType));
                 } else {
                     // Use undocumented DWM API to enable Mica, available since Windows 11
                     // (10.0.22000).
                     const BOOL enable = TRUE;
-                    apis.pDwmSetWindowAttribute(hwnd, _DWMWA_MICA_EFFECT, &enable, sizeof(enable));
+                    result = apis.pDwmSetWindowAttribute(hwnd, _DWMWA_MICA_EFFECT, &enable,
+                                                         sizeof(enable));
                 }
+                if (FAILED(result))
+                    restoreMargins();
             } else {
                 if (isWin1122H2OrGreater()) {
                     const _DWM_SYSTEMBACKDROP_TYPE backdropType = _DWMSBT_AUTO;
-                    apis.pDwmSetWindowAttribute(hwnd, _DWMWA_SYSTEMBACKDROP_TYPE, &backdropType,
-                                                sizeof(backdropType));
+                    result = apis.pDwmSetWindowAttribute(hwnd, _DWMWA_SYSTEMBACKDROP_TYPE,
+                                                         &backdropType, sizeof(backdropType));
                 } else {
                     const BOOL enable = FALSE;
-                    apis.pDwmSetWindowAttribute(hwnd, _DWMWA_MICA_EFFECT, &enable, sizeof(enable));
+                    result = apis.pDwmSetWindowAttribute(hwnd, _DWMWA_MICA_EFFECT, &enable,
+                                                         sizeof(enable));
                 }
                 restoreMargins();
             }
-            effectBugWorkaround();
-            return true;
+            if (SUCCEEDED(result))
+                effectBugWorkaround();
+            return SUCCEEDED(result);
         }
 
         if (key == QStringLiteral("mica-alt")) {
@@ -1231,12 +1238,16 @@ namespace QWK {
             if (!isWin11OrGreater()) {
                 return false;
             }
+            HRESULT result = S_OK;
             if (attribute.toBool()) {
-                extendMargins();
+                if (FAILED(extendMargins()))
+                    return false;
 
                 const _DWM_SYSTEMBACKDROP_TYPE backdropType = _DWMSBT_TRANSIENTWINDOW;
-                apis.pDwmSetWindowAttribute(hwnd, _DWMWA_SYSTEMBACKDROP_TYPE, &backdropType,
-                                            sizeof(backdropType));
+                result = apis.pDwmSetWindowAttribute(hwnd, _DWMWA_SYSTEMBACKDROP_TYPE,
+                                                     &backdropType, sizeof(backdropType));
+                if (FAILED(result))
+                    restoreMargins();
 
                 // PRIVATE API REFERENCE:
                 //     QColor gradientColor = {};
@@ -1254,8 +1265,8 @@ namespace QWK {
                 //     apis.pSetWindowCompositionAttribute(hwnd, &wcad);
             } else {
                 const _DWM_SYSTEMBACKDROP_TYPE backdropType = _DWMSBT_AUTO;
-                apis.pDwmSetWindowAttribute(hwnd, _DWMWA_SYSTEMBACKDROP_TYPE, &backdropType,
-                                            sizeof(backdropType));
+                result = apis.pDwmSetWindowAttribute(hwnd, _DWMWA_SYSTEMBACKDROP_TYPE,
+                                                     &backdropType, sizeof(backdropType));
 
                 // PRIVATE API REFERENCE:
                 //     ACCENT_POLICY policy{};
@@ -1269,8 +1280,9 @@ namespace QWK {
 
                 restoreMargins();
             }
-            effectBugWorkaround();
-            return true;
+            if (SUCCEEDED(result))
+                effectBugWorkaround();
+            return SUCCEEDED(result);
         }
 
         if (key == QStringLiteral("dwm-blur")) {

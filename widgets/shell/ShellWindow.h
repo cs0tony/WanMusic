@@ -57,7 +57,7 @@ public:
     void closeLoginDialog();
 
 protected:
-#ifdef Q_OS_MACOS
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
     bool event(QEvent *event) override;
 #endif
     void showEvent(QShowEvent *event) override;
@@ -201,6 +201,12 @@ private:
 #ifdef Q_OS_MACOS
     void syncSidebarMaterial();
     bool m_materialSyncPending = false;
+#endif
+#ifdef Q_OS_WIN
+    void syncWindowsSidebarMaterial(bool force = false);
+    void setWindowsSidebarPaint(bool transparent);
+    bool m_windowsMaterialSyncPending = false;
+    int m_windowsSidebarApplied = -1;
 #endif
     bool nativeWindowPlatform() const;
     QWidget *buildAccountRow();

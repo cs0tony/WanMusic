@@ -54,12 +54,12 @@ public:
 // 事实源在 GlobalShortcutManager::actions()，缺省条目回退默认键位且启用
 // closeToManage（关闭主窗口后驻留托盘）：默认开——关窗按 lightweightLevel 驻留后台；
 // 关闭则关窗退出整个应用（多进程下 daemon + UI 一同退出）。
-// lightweightLevel 默认低（销毁窗口、进程驻留）；延迟变档默认开，延迟 5 分钟——
+// lightweightLevel 默认低（销毁窗口、进程驻留）；延迟变档默认关，开启后延迟 5 分钟——
 // 关窗驻留后超过延迟时长未重开窗口，自动降到更轻的 escalationTargetLevel（默认极高）。
 #define WAN_MUSIC_OPTIONS(set) \
     set(bool, closeToManage, true) \
     set(int, lightweightLevel, LightweightLevel::Low) \
-    set(bool, escalationEnabled, true) \
+    set(bool, escalationEnabled, false) \
     set(int, escalationDelaySec, 300) \
     set(int, escalationTargetLevel, LightweightLevel::Ultra) \
     set(int, trayLeftClickAction, 1) \

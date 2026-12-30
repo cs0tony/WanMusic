@@ -15,6 +15,18 @@
 #include <QCursor>
 #include <QQuickItem>
 #include <QQuickWindow>
+#ifdef Q_OS_WIN
+#include <QWKCore/qwindowkit_windows.h>
+#endif
+
+bool Style::windowsSidebarMaterialSupported()
+{
+#ifdef Q_OS_WIN
+    return QWK::isWin1122H2OrGreater();
+#else
+    return false;
+#endif
+}
 
 Style *Style::instance()
 {

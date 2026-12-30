@@ -747,7 +747,8 @@ endif()
 # Windows：SMTC 互操作（runtimeobject）与应用身份注册（COM / 注册表）
 if(WIN32)
     # crypt32：WebDAV 密码用 DPAPI 加密存盘
-    target_link_libraries(${PROJECT_NAME} PRIVATE runtimeobject ole32 shell32 advapi32 crypt32)
+    target_link_libraries(${PROJECT_NAME} PRIVATE runtimeobject ole32 shell32 advapi32 crypt32
+        Qt6::CorePrivate)
 
     # （静态库已链进 exe，无需拷贝，见上方 WANMUSIC_QWK_RUNTIME_COPY）
     if(WANMUSIC_QWK_RUNTIME_COPY)

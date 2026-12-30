@@ -29,6 +29,7 @@ protected:
     void paintEvent(QPaintEvent *) override;
 
 private:
+    void endSearch();
     void open();
     void updateCapability();
     void fetch();
@@ -53,4 +54,5 @@ private:
     int m_current = -1;
     bool m_local = false;
     bool m_available = false;
+    bool m_searchActive = false;
 };

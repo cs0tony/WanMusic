@@ -3,6 +3,66 @@
 #include "widgets/Config.h"
 #include <utility>
 
+static void checkSearchFocus(ShellWindow *shell)
+{
+    const auto check = [](const char *name, bool ok) {
+        qInfo().noquote() << "[focus119] CHECK" << name << "=" << (ok ? "ok" : "FAIL");
+        return ok;
+    };
+    auto *input = shell->findChild<QWSearchInput *>("sidebarSearch");
+    auto *panel = shell->findChild<QWidget *>("searchSuggestions");
+    if (!check("widgets", input && panel))
+        return;
+    const auto pause = [] {
+        QEventLoop loop;
+        QTimer::singleShot(20, &loop, &QEventLoop::quit);
+        loop.exec();
+    };
+    const auto open = [panel] { return panel->isVisible(); };
+    auto *outside = shell->centralWidget();
+    const QPoint outsidePoint = outside->rect().center();
+    const auto outsideClick = [&] {
+        QMouseEvent press(QEvent::MouseButtonPress, outsidePoint,
+                          outside->mapToGlobal(outsidePoint), Qt::LeftButton,
+                          Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(outside, &press);
+    };
+    const auto escape = [input] {
+        QKeyEvent key(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+        QApplication::sendEvent(input, &key);
+    };
+    input->setFocus(Qt::TabFocusReason);
+    QInputMethodEvent commit;
+    commit.setCommitString(QStringLiteral("焦点测试"));
+    QApplication::sendEvent(input, &commit);
+    check("typing-opens", open() && input->hasFocus());
+    outsideClick();
+    check("outside-ends-search", !open() && !input->hasFocus());
+    input->setFocus(Qt::PopupFocusReason);
+    pause();
+    check("popup-restore-ignored", !open() && !input->hasFocus());
+    input->setFocus(Qt::TabFocusReason);
+    check("tab-reopens", open());
+    input->clearFocus();
+    outsideClick();
+    input->setFocus(Qt::PopupFocusReason);
+    pause();
+    check("focusout-before-click", !open() && !input->hasFocus());
+    input->setFocus(Qt::TabFocusReason);
+    check("tab-after-popup", open());
+    escape();
+    check("escape-dismiss", !open() && input->hasFocus() && input->text() == QStringLiteral("焦点测试"));
+    const QPoint inputPoint = input->rect().center();
+    QMouseEvent inputPress(QEvent::MouseButtonPress, inputPoint,
+                           input->mapToGlobal(inputPoint), Qt::LeftButton,
+                           Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(input, &inputPress);
+    check("click-reopens", open());
+    escape();
+    escape();
+    check("escape-clear", input->text().isEmpty());
+}
+
 static void checkSearchSuggestions(ShellWindow *shell, QWButton *mode, const QString &dir)
 {
     const auto check = [](const char *name, bool ok) {
@@ -154,7 +214,7 @@ static void checkSearchSuggestions(ShellWindow *shell, QWButton *mode, const QSt
     check("history-click", click("searchHistory") && input->text() == "历史7" && !open());
     check("clear-button", click("searchClear") && input->text().isEmpty() && !online->isVisible());
     input->clearFocus();
-    input->setFocus();
+    input->setFocus(Qt::TabFocusReason);
     check("clear-history", wait([&] { return !rows("searchClearHistory").isEmpty(); })
           && click("searchClearHistory") && wait([&] { return cfg->searchList().isEmpty() && !open(); }));
 

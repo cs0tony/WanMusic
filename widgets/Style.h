@@ -22,8 +22,15 @@ class Style final : public QObject
     QML_SINGLETON
 
 public:
+    enum WindowsSidebarMaterial {
+        WindowsSidebarMica = 0,
+        WindowsSidebarAcrylic = 1,
+        WindowsSidebarSolid = 2
+    };
+
     static Style *instance();
     static Style *create(QQmlEngine *, QJSEngine *);
+    static bool windowsSidebarMaterialSupported();
 
     static QList<QColor> defaultColorList();
 
@@ -69,6 +76,7 @@ public:
     set(int, leftBarMode, 0) \
     set(bool, sidebarColor, true) \
     set(int, sidebarStyle, 1) \
+    set(int, windowsSidebarMaterial, WindowsSidebarMica) \
     set(int, animeType, 0) \
     set(int, menutheme, 1) \
     set(int, glmode, 0) \

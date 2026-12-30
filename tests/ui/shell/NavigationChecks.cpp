@@ -85,9 +85,11 @@ void ShellWindow::runB6aDriver()
         return ids;
     };
 
-    if (mode == "search" || mode == "suggest") {
+    if (mode == "search" || mode == "suggest" || mode == "focus") {
         afterReady(500, 3500, catalogReady, [this, dir, mode] {
-            if (mode == "suggest")
+            if (mode == "focus")
+                checkSearchFocus(this);
+            else if (mode == "suggest")
                 checkSearchSuggestions(this, m_modeToggle, dir);
             else
                 checkSidebarSearch(this, m_navList, m_modeToggle, dir);

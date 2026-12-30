@@ -589,9 +589,10 @@ bool ShellWindow::nativeWindowPlatform() const
     return platform != QLatin1String("offscreen") && platform != QLatin1String("minimal");
 }
 
-#ifdef Q_OS_MACOS
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
 bool ShellWindow::event(QEvent *event)
 {
+#ifdef Q_OS_MACOS
     // 首次装载 QQuickWidget 时 Qt 可能重建原生窗口。待 QWK 接管新句柄后再挂材质。
     if ((event->type() == QEvent::WinIdChange || event->type() == QEvent::Show)
         && m_windowAgent && !m_materialSyncPending) {
@@ -601,9 +602,22 @@ bool ShellWindow::event(QEvent *event)
             syncSidebarMaterial();
         });
     }
+#endif
+#ifdef Q_OS_WIN
+    if (event->type() == QEvent::WinIdChange
+        && m_windowAgent && !m_windowsMaterialSyncPending) {
+        m_windowsMaterialSyncPending = true;
+        QTimer::singleShot(0, this, [this] {
+            m_windowsMaterialSyncPending = false;
+            syncWindowsSidebarMaterial(true);
+        });
+    }
+#endif
     return QMainWindow::event(event);
 }
+#endif
 
+#ifdef Q_OS_MACOS
 void ShellWindow::syncSidebarMaterial()
 {
     if (!m_windowAgent || !testAttribute(Qt::WA_TranslucentBackground) || !internalWinId())
@@ -618,6 +632,73 @@ void ShellWindow::syncSidebarMaterial()
         layer->style()->unpolish(layer);
         layer->style()->polish(layer);
     }
+}
+#endif
+
+#ifdef Q_OS_WIN
+void ShellWindow::setWindowsSidebarPaint(bool transparent)
+{
+    if (property("nativeSidebar").toBool() == transparent)
+        return;
+    auto layers = findChildren<QWidget *>(QStringLiteral("sidebar"));
+    layers << this << centralWidget() << m_mainView;
+    for (auto *layer : layers) {
+        layer->setProperty("nativeSidebar", transparent);
+        layer->style()->unpolish(layer);
+        layer->style()->polish(layer);
+        layer->update();
+    }
+    m_titleBar->update();
+}
+
+void ShellWindow::syncWindowsSidebarMaterial(bool force)
+{
+    if (!m_windowAgent || !internalWinId())
+        return;
+
+    const int selected = Style::instance()->windowsSidebarMaterial();
+    const int desired = Style::windowsSidebarMaterialSupported()
+        && (selected == Style::WindowsSidebarMica
+            || selected == Style::WindowsSidebarAcrylic)
+        ? selected : int(Style::WindowsSidebarSolid);
+    if (desired == m_windowsSidebarApplied
+        && property("nativeSidebar").toBool()
+               == (desired != Style::WindowsSidebarSolid)) {
+        if (!force || desired == Style::WindowsSidebarSolid)
+            return;
+        const QString activeKey = desired == Style::WindowsSidebarMica
+            ? QStringLiteral("mica") : QStringLiteral("acrylic-material");
+        if (m_windowAgent->windowAttribute(activeKey).toBool())
+            return;
+    }
+
+    // 在撤销旧材质前先恢复侧栏实底，避免切换时露出未初始化的窗口背景。
+    setWindowsSidebarPaint(false);
+    bool cleared = true;
+    for (const QString &key : {QStringLiteral("mica"),
+                               QStringLiteral("acrylic-material")}) {
+        if (m_windowAgent->windowAttribute(key).toBool()
+            && !m_windowAgent->setWindowAttribute(key, false)) {
+            qWarning() << "Windows sidebar material could not be disabled:" << key;
+            cleared = false;
+        }
+    }
+    if (!cleared) {
+        m_windowsSidebarApplied = -1;
+        return;
+    }
+    m_windowsSidebarApplied = Style::WindowsSidebarSolid;
+
+    if (desired == Style::WindowsSidebarSolid)
+        return;
+    const QString key = desired == Style::WindowsSidebarMica
+        ? QStringLiteral("mica") : QStringLiteral("acrylic-material");
+    if (!m_windowAgent->setWindowAttribute(key, true)) {
+        qWarning() << "Windows sidebar material unavailable:" << key;
+        return;
+    }
+    m_windowsSidebarApplied = desired;
+    setWindowsSidebarPaint(true);
 }
 #endif
 
@@ -665,6 +746,18 @@ void ShellWindow::attachWindowChrome()
         m_windowAgent->setSystemButton(QWK::WindowAgentBase::Maximize, b);
     if (auto *b = m_titleBar->closeButton())
         m_windowAgent->setSystemButton(QWK::WindowAgentBase::Close, b);
+#ifdef Q_OS_WIN
+    connect(QWTheme::instance(), &QWTheme::changed, this, [this] {
+        if (m_windowAgent)
+            m_windowAgent->setWindowAttribute(QStringLiteral("dark-mode"),
+                                               QWTheme::instance()->dark());
+    });
+    m_windowAgent->setWindowAttribute(QStringLiteral("dark-mode"),
+                                       QWTheme::instance()->dark());
+    connect(Style::instance(), &Style::windowsSidebarMaterialChanged,
+            this, [this] { syncWindowsSidebarMaterial(); });
+    syncWindowsSidebarMaterial();
+#endif
 #endif
     m_titleBar->syncWindowState();
     qInfo() << "[b8g] QWK WidgetWindowAgent attached (frameless + custom title bar)";

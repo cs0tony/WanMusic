@@ -635,6 +635,36 @@ QWidget *SettingsPage::buildInterfacePage()
     }
     col->addWidget(themeCard);
 
+#ifdef Q_OS_WIN
+    col->addWidget(SettingsUi::heading(QStringLiteral("侧边栏背景"), content));
+    auto *sidebarCard = new SettingsUi::Card(content);
+    {
+        auto *cb = makeCombo({QStringLiteral("Mica"), QStringLiteral("Acrylic"),
+                              QStringLiteral("不透明纯色")}, sidebarCard);
+        const bool available = Style::windowsSidebarMaterialSupported()
+            && !Config::instance()->noWindowKit();
+        auto syncSelection = [cb, style, available] {
+            const QSignalBlocker blocker(cb);
+            cb->setCurrentIndex(available
+                ? qBound(int(Style::WindowsSidebarMica), style->windowsSidebarMaterial(),
+                         int(Style::WindowsSidebarSolid))
+                : int(Style::WindowsSidebarSolid));
+        };
+        syncSelection();
+        cb->setEnabled(available);
+        connect(cb, &QComboBox::activated, sidebarCard, [style](int index) {
+            style->set_windowsSidebarMaterial(index);
+        });
+        connect(style, &Style::windowsSidebarMaterialChanged, sidebarCard, syncSelection);
+        addRow(sidebarCard, QStringLiteral("侧边栏背景"),
+               available
+                   ? QStringLiteral("系统透明效果关闭或材质不可用时使用纯色")
+                   : QStringLiteral("需 Windows 11 22H2 或更新版本及自定义窗口；当前使用纯色"),
+               cb, true);
+    }
+    col->addWidget(sidebarCard);
+#endif
+
     col->addWidget(SettingsUi::heading(QStringLiteral("字体"), content));
     auto *fontCard = new SettingsUi::Card(content);
     {
