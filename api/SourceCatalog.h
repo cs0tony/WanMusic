@@ -76,6 +76,7 @@ public:
     static SourceCatalog *instance();
 
     QVariantList sources() const { return m_sources; }
+    bool ready() const { return m_ready; }
     QStringList sourceNames() const { return m_names; }
     QVariantList sourceIds() const { return m_ids; }
     QString currentSourceId() const { return m_currentId; }
@@ -220,6 +221,7 @@ private:
     QJSEngine *m_engine = nullptr; // create() 时捕获，供 QJSValue 回调转值
 
     QVariantList m_sources;
+    bool m_ready = false;          // 已收到完整目录，空目录与尚未收到目录分开处理
     QHash<QString, int> m_index;   // id → m_sources 行号
     QStringList m_names;           // 仅 enabled
     QVariantList m_ids;            // 仅 enabled

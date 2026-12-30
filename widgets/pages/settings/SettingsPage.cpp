@@ -20,7 +20,7 @@
 #include "../../Style.h"
 #include "../../App.h"
 #include "../../controls/QWOverlayScrollBar.h"
-#include "../../../api/MusicApiService.h"
+#include "../../controls/SourceSelector.h"
 #include "../../../cpp/audio/AudioEngine.h"
 #include "../../../cpp/LogManager.h"
 #include "../../../cpp/playback/Playback.h"
@@ -721,7 +721,6 @@ QWidget *SettingsPage::buildPlayerPage()
 {
     Config *cfg = Config::instance();
     Playback *pb = Playback::create(nullptr, nullptr);
-    MusicApiService *api = MusicApiService::instance();
 
     auto *content = new QWidget(this);
     auto *col = new QVBoxLayout(content);
@@ -754,24 +753,14 @@ QWidget *SettingsPage::buildPlayerPage()
                           QStringLiteral("所选音质不可用时尝试较低音质"),
                           &Config::downloadAllowFallback, &Config::set_downloadAllowFallback);
 
-        auto *srcCb = makeCombo(api->sourceNames(), qualityCard);
-        const QVariantList srcIds = api->sourceIds();
-        auto readSrc = [cfg, srcIds]() -> int {
-            const int v = cfg->mainMusicSource();
-            for (int i = 0; i < srcIds.size(); ++i)
-                if (srcIds.at(i).toInt() == v)
-                    return i;
-            return 0;
-        };
-        srcCb->setCurrentIndex(readSrc());
-        connect(srcCb, &QComboBox::activated, qualityCard, [cfg, api, srcIds](int i) {
-            const int id = srcIds.value(i, -1).toInt();
-            cfg->set_mainMusicSource(id);
-            api->setSongSource(id);
-        });
-        connect(cfg, &Config::mainMusicSourceChanged, qualityCard, [srcCb, readSrc] {
-            const QSignalBlocker blocker(srcCb);
-            srcCb->setCurrentIndex(readSrc());
+        auto *srcCb = new SourceSelector(qualityCard);
+        srcCb->setFixedWidth(kRightWidth);
+        srcCb->setObjectName(QStringLiteral("defaultMusicSource"));
+        connect(srcCb, &QComboBox::activated, srcCb, [srcCb](int i) {
+            auto *catalog = SourceCatalog::instance();
+            const QString id = srcCb->itemData(i).toString();
+            if (catalog->isEnabled(id))
+                catalog->setCurrentSourceId(id);
         });
         addRow(qualityCard, QStringLiteral("默认音乐源"),
                QStringLiteral("设置在线音乐默认使用的音源平台"), srcCb);

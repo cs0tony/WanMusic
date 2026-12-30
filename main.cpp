@@ -128,18 +128,18 @@ static QString resolveConfigRoot()
     return configPath;
 }
 
-void applyCoreMetadata(QCoreApplication &application)
+static void applyCoreMetadata()
 {
-    application.setOrganizationName(QStringLiteral("WanMusicProject"));
-    application.setOrganizationDomain(QStringLiteral("com.wanmusicproject.wanmusic"));
-    application.setApplicationName(QStringLiteral("WanMusic"));
+    QCoreApplication::setOrganizationName(QStringLiteral("WanMusicProject"));
+    QCoreApplication::setOrganizationDomain(QStringLiteral("com.wanmusicproject.wanmusic"));
+    QCoreApplication::setApplicationName(QStringLiteral("WanMusic"));
     // 版本号由 CMake 注入（WANMUSIC_VERSION 宏，来源于 CMakeLists 的 project VERSION），不再手写
-    application.setApplicationVersion(QStringLiteral(WANMUSIC_VERSION));
+    QCoreApplication::setApplicationVersion(QStringLiteral(WANMUSIC_VERSION));
 }
 
 static void setupApplicationMetadata(QApplication &application)
 {
-    applyCoreMetadata(application);
+    applyCoreMetadata();
     // QIcon 只识别 ":/xxx" 资源路径（"qrc:/xxx" 会加载失败）
 #if defined(Q_OS_WIN)
     application.setWindowIcon(QIcon(QStringLiteral(":/WanMusic/resources/icon.ico")));
@@ -468,6 +468,11 @@ static int runUiClient(int argc, char *argv[], const LaunchOptions &launch)
     setProcessMode(ProcessMode::UiClient);
     WindowsAppIdentity::applyProcessIdentity();
 
+#ifdef Q_OS_WIN
+    // Windows 的 ConfigLocation 会拼入组织名和应用名。读动画配置前就使用
+    // 与守护进程写盘时相同的路径，已有安装版仍然沿用原来的配置文件。
+    applyCoreMetadata();
+#endif
     const QString configPath = resolveConfigRoot();
     applyQuickAnimationOptions(configPath);
 
@@ -590,7 +595,7 @@ int main(int argc, char *argv[])
 
     if (launch.ipcSelfTest) {
         QCoreApplication app(argc, argv);
-        applyCoreMetadata(app);
+        applyCoreMetadata();
         const bool ok = runIpcSelfTest();
         qInfo().noquote() << "[ipc-self-test]" << (ok ? "PASS" : "FAIL");
         return ok ? 0 : 1;
@@ -599,7 +604,7 @@ int main(int argc, char *argv[])
     if (launch.selfCheck) {
         setProcessMode(ProcessMode::Daemon);
         QCoreApplication app(argc, argv);
-        applyCoreMetadata(app);
+        applyCoreMetadata();
 
         MusicApiService *api = MusicApiService::create(nullptr, nullptr);
         const QVariantMap report = api->selfCheck();

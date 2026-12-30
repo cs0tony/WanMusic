@@ -803,13 +803,12 @@ void SourceCatalog::applyCatalog(const QVariant &value)
     const QVariantList sources = rows.toList();
     m_revision = catalog.value(QStringLiteral("revision"));
     m_sources = sources;
+    m_ready = true;
     rebuildIndex();
 
-    // 当前源被卸载/停用后回退到第一个启用源。
-    if (!m_currentId.isEmpty() && !m_index.contains(m_currentId)) {
-        m_currentId = m_ids.isEmpty() ? QString() : m_ids.first().toString();
-        emit currentSourceIdChanged();
-    }
+    // 安装只改变可选项。原选择失效时留空，不能把请求交给另一个插件。
+    if (!m_currentId.isEmpty() && !isEnabled(m_currentId))
+        setCurrentSourceId({});
     emit changed();
 }
 
@@ -823,7 +822,7 @@ void SourceCatalog::rebuildIndex()
         const QString id = info.value(QStringLiteral("id")).toString();
         if (!id.isEmpty())
             m_index.insert(id, row);
-        if (info.value(QStringLiteral("enabled")).toBool()) {
+        if (!id.isEmpty() && info.value(QStringLiteral("enabled")).toBool()) {
             m_names.append(info.value(QStringLiteral("name")).toString());
             m_ids.append(id);
         }

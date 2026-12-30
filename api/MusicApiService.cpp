@@ -158,24 +158,13 @@ MusicApiService::MusicApiService(QObject *parent)
             [this] { m_router->setSongFilter(m_songFilter); });
 
     Config *config = Config::instance();
-    m_source = config->mainMusicSource();
+    // UI 等音源目录和配置都到齐，再由稳定的插件 ID 得到本次运行的句柄。
+    if (!isUiClient())
+        m_source = config->mainMusicSource();
     m_soundQuality = qBound(0, config->soundQuality(), 3);
     m_downloader.setDownloadPath(config->downloadFolder());
     if (m_playback)
         m_playback->setDefaultSource(m_source);
-    connect(config, &Config::mainMusicSourceChanged, this, [this, config] {
-        const int source = config->mainMusicSource();
-        if (m_source == source)
-            return;
-        if (!m_sourceIds.contains(source)) return;
-        m_source = source;
-        if (m_playback)
-            m_playback->setDefaultSource(source);
-        emit songSourceChanged();
-        // 反向同步：切到音源句柄时让目录的 currentSourceId 跟上。
-        if (m_catalog && m_sourcePluginIds.contains(source))
-            m_catalog->setCurrentSourceId(m_sourcePluginIds.value(source));
-    });
     connect(config, &Config::soundQualityChanged, this, [this, config] {
         const int quality = qBound(0, config->soundQuality(), 3);
         if (m_soundQuality == quality)
@@ -227,15 +216,8 @@ MusicApiService::~MusicApiService()
 
 void MusicApiService::setSongSource(int source)
 {
-    if (!m_sourceIds.contains(source))
-        return;
-    if (m_source != source) {
-        m_source = source;
-        Config::instance()->set_mainMusicSource(source);
-        if (m_playback)
-            m_playback->setDefaultSource(source);
-        emit songSourceChanged();
-    }
+    if (m_catalog && m_sourcePluginIds.contains(source))
+        m_catalog->setCurrentSourceId(m_sourcePluginIds.value(source));
 }
 
 void MusicApiService::setDownloadPath(const QString &path)
@@ -296,11 +278,7 @@ void MusicApiService::rebuildSources()
         m_sourceIds.append(info.value("id").toInt());
     }
 
-    if (!m_sourceIds.contains(m_source)) {
-        m_source = list.isEmpty() ? -1 : m_sourceIds.first().toInt();
-        m_playback->setDefaultSource(m_source);
-        emit songSourceChanged();
-    }
+    restoreSourceSelection();
     emit sourcesChanged();
 }
 
@@ -322,14 +300,22 @@ void MusicApiService::connectSourceCatalog()
     m_remotePlayback.setCatalog(m_catalog);
     // 目录变化（装卸/启用/登录态）后更新音源句柄与展示名称。
     connect(m_catalog, &SourceCatalog::changed, this, &MusicApiService::mergeSourceEntries);
-    // 目录当前源变化 → 切主音源（mainMusicSource），播放/搜索随之走该源。
+    // 本地配置、握手快照和目录回包可能以任意次序到达。数字句柄只镜像有效选择。
+    connect(Config::instance(), &Config::musicSourceIdChanged,
+            this, &MusicApiService::restoreSourceSelection);
     connect(m_catalog, &SourceCatalog::currentSourceIdChanged, this, [this] {
         const QString id = m_catalog->currentSourceId();
+        auto *config = Config::instance();
+        const int handle = m_sourcePluginIds.key(id, -1);
+        if (handle != m_source) {
+            m_source = handle;
+            m_playback->setDefaultSource(handle);
+            emit songSourceChanged();
+        }
+        config->set_musicSourceId(id);
+        config->set_mainMusicSource(handle);
         if (id.isEmpty())
-            return;
-        const int handle = MediaIdentity::handle(id);
-        if (handle > 0 && Config::instance()->mainMusicSource() != handle)
-            Config::instance()->set_mainMusicSource(handle);
+            config->set_libraryMode(QStringLiteral("local"));
     });
     // 告警走既有 warned 通道；登录请求按老 int 句柄转发。
     connect(m_catalog, &SourceCatalog::prompt, this,
@@ -339,11 +325,16 @@ void MusicApiService::connectSourceCatalog()
         if (handle > 0)
             emit sourceLoginRequested(handle);
     });
-    // 恢复持久化的当前源（Config.musicSourceId）。
-    const QString persisted = Config::instance()->musicSourceId();
-    if (!persisted.isEmpty())
-        m_catalog->setCurrentSourceId(persisted);
     mergeSourceEntries();
+}
+
+void MusicApiService::restoreSourceSelection()
+{
+    if (!m_catalog->ready())
+        return;
+    const QString saved = Config::instance()->musicSourceId();
+    if (saved.isEmpty() || m_sourcePluginIds.key(saved, -1) > 0)
+        m_catalog->setCurrentSourceId(saved);
 }
 
 void MusicApiService::mergeSourceEntries()
@@ -370,18 +361,9 @@ void MusicApiService::mergeSourceEntries()
         m_sourcePluginIds.insert(handle, pluginId);
     }
     m_sourceList = merged;
-    rebuildSources();
     // 远程播放绑定：句柄→源 id 映射 + 条目 playback 字段镜像（remote 标志推导）。
     m_remotePlayback.setSourceIds(m_sourcePluginIds);
-    // rebuildSources 在目录未就绪时会把 m_source 重置到第一个条目；持久化的
-    // mainMusicSource 若已合法则恢复之。
-    const int persisted = Config::instance()->mainMusicSource();
-    if (persisted >= 0 && m_sourceIds.contains(persisted) && m_source != persisted) {
-        m_source = persisted;
-        if (m_playback)
-            m_playback->setDefaultSource(persisted);
-        emit songSourceChanged();
-    }
+    rebuildSources();
 }
 
 bool MusicApiService::isSourceEntry(int source) const

@@ -136,8 +136,7 @@ private:
     void syncSearchInput();
     void showSearch(PageId id);
     void toggleLibraryMode();
-    void refreshSourceSwitcher();
-    void applySource(const QString &id);   // 快速切换：直连 SourceCatalog + 持久化
+    void syncLibraryMode();
     QString pageTitle(PageId id) const;
     void updateBreadcrumb();
     // 后退和前进栈保存离开前的页面快照，相同状态不重复入栈。
@@ -266,7 +265,6 @@ private:
     // 登录期间可能多次刷新二维码。复用已打开的弹窗，避免每次刷新创建新窗口。
     QPointer<class SourceLoginPrompt> m_loginDialog;
     bool m_localMode = false;
-    bool m_updatingBox = false;   // 抑制 refreshSourceSwitcher 回环触发
 };
 
 #endif // WANMUSIC_SHELL_SHELLWINDOW_H

@@ -38,6 +38,7 @@
 #include "QWSliders.h"
 #include "QWTheme.h"
 #include "QWWidgets.h"
+#include "../controls/SourceSelector.h"
 
 #include "api/MusicApiService.h"
 #include "api/LocalFavoritesStore.h"
@@ -88,7 +89,8 @@ ShellWindow::ShellWindow(QWidget *parent)
         && !Config::instance()->noWindowKit())
         setAttribute(Qt::WA_TranslucentBackground);
 #endif
-    m_localMode = Config::instance()->libraryMode() == QLatin1String("local");
+    m_localMode = Config::instance()->libraryMode() != QLatin1String("source")
+        || SourceCatalog::instance()->currentSourceId().isEmpty();
 
     // 界面设置首次打开前也要应用持久主题、响应系统和配置变化。
     auto *style = Style::instance();
@@ -268,24 +270,24 @@ ShellWindow::ShellWindow(QWidget *parent)
     m_lyricOverlay->setTranslationAvailable(
         !MusicApiService::instance()->lyricsTranslate().isEmpty());
 
-    // 目录快照可能在主窗口构造前到达。先连接目录和当前音源变化信号，
-    // 再初始化切换器，确保首次设置音源时也能刷新导航。
-    connect(SourceCatalog::instance(), &SourceCatalog::changed, this, [this] {
-        refreshSourceSwitcher();
+    auto *catalog = SourceCatalog::instance();
+    connect(catalog, &SourceCatalog::changed, this, [this, catalog] {
+        // 被卸载或停用的源不能再通过历史记录进入。
+        const auto invalid = [catalog](const NavSnap &entry) {
+            return !entry.localMode && !catalog->isEnabled(entry.src);
+        };
+        m_backHist.removeIf(invalid);
+        m_fwdHist.removeIf(invalid);
+        updateNavButtons();
+        refreshAccountRow();
         rebuildNav();
     });
-    connect(SourceCatalog::instance(), &SourceCatalog::currentSourceIdChanged, this, [this] {
-        refreshSourceSwitcher();
-        if (!m_localMode)
-            syncSearchInput();
-        rebuildNav();
-    });
+    connect(catalog, &SourceCatalog::currentSourceIdChanged, this, &ShellWindow::syncLibraryMode);
+    connect(Config::instance(), &Config::libraryModeChanged, this, &ShellWindow::syncLibraryMode);
 
+    refreshAccountRow();
     rebuildNav();
-    // 没有活动音源时使用默认页。
     switchPage(m_localMode ? PageLocalHome : PageSourceHome);
-    refreshSourceSwitcher();
-    refreshSourceSwitcher();
 
     connect(Playback::create(nullptr, nullptr), &Playback::warned, this,
             [](const QString &text, int type) { QWTip::show(text, type); });
@@ -315,11 +317,6 @@ ShellWindow::ShellWindow(QWidget *parent)
             this, [this](const QString &id, bool loggedIn, const QString &nickname,
                      const QString &avatar) {
                 Q_UNUSED(avatar)
-                if (id == SourceCatalog::instance()->currentSourceId()) {
-                    m_accountLoggedIn = loggedIn;
-                    m_accountNickname = nickname;
-                    refreshAccountRow();
-                }
                 QWTip::show(loggedIn
                     ? QStringLiteral("已登录 %1（%2）")
                           .arg(SourceCatalog::instance()->sourceName(id),
@@ -392,18 +389,19 @@ void ShellWindow::buildSidebar()
     auto *rowLayout = new QHBoxLayout(switcherRow);
     rowLayout->setContentsMargins(side, 0, side, 0);
     rowLayout->setSpacing(6);
-    m_sourceBox = new QWComboBox(switcherRow);
+    m_sourceBox = new SourceSelector(switcherRow);
     m_sourceBox->setProperty("sidebarControl", true);
     m_sourceBox->setFixedHeight(kSwitcherControlH);
     m_sourceBox->setToolTip(QStringLiteral("切换音乐源"));
     connect(m_sourceBox, &QComboBox::activated, this, [this](int index) {
-        const QVariant id = m_sourceBox->itemData(index);
-        if (!id.isValid())
+        auto *catalog = SourceCatalog::instance();
+        const QString id = m_sourceBox->itemData(index).toString();
+        if (!catalog->isEnabled(id))
             return;
-        // 本地模式也可直接选择音源。
+        // 先激活选中的插件，再进入源首页，避免向上一个源发起请求。
+        catalog->setCurrentSourceId(id);
         if (m_localMode)
             toggleLibraryMode();
-        applySource(id.toString());
     });
     m_modeToggle = QWButton::icon(QStringLiteral("headphones"),
                                   QStringLiteral("切换本地库"), switcherRow);
@@ -710,11 +708,14 @@ void ShellWindow::refreshAccountRow()
 {
     if (!m_accountName)
         return;
+    const auto *catalog = SourceCatalog::instance();
+    const QString sid = catalog->currentSourceId();
+    m_accountLoggedIn = catalog->isSignedIn(sid);
+    m_accountNickname = catalog->sourceInfo(sid).value(QStringLiteral("nickname")).toString();
     const QString name = m_accountLoggedIn
         ? (m_accountNickname.isEmpty() ? QStringLiteral("已登录") : m_accountNickname)
         : QStringLiteral("登录 / 账号");
     m_accountName->setText(name);
-    const QString sid = SourceCatalog::instance()->currentSourceId();
     m_accountRow->setToolTip(m_accountLoggedIn
         ? QStringLiteral("%1 · 账号已登录").arg(SourceCatalog::instance()->sourceName(sid))
         : QStringLiteral("登录 %1").arg(SourceCatalog::instance()->sourceName(sid)));
@@ -1018,9 +1019,15 @@ void ShellWindow::rebuildNav()
     selectCurrentNavRow();
     m_modeToggle->setIconName(m_localMode ? QStringLiteral("headphones")
                                           : QStringLiteral("server"));
-    m_sourceBox->setEnabled(true);
-    m_modeToggle->setToolTip(m_localMode ? QStringLiteral("切换到音乐源")
-                                         : QStringLiteral("切换到本地音乐库"));
+    const auto *catalog = SourceCatalog::instance();
+    const bool selected = catalog->isEnabled(catalog->currentSourceId());
+    m_modeToggle->setEnabled(!m_localMode || selected);
+    m_modeToggle->setToolTip(!m_localMode ? tr("切换到本地音乐库")
+                             : selected ? tr("切换到音乐源")
+                             : !catalog->ready() ? tr("正在加载音乐源")
+                             : catalog->sources().isEmpty() ? tr("请先安装音乐源插件")
+                             : catalog->sourceIds().isEmpty() ? tr("请先启用音乐源插件")
+                             : tr("请先选择音乐源"));
     // 账号组件只在音源模式可见（账号属音源域；本地库无登录态）
     m_accountRow->setVisible(!m_localMode);
 }
@@ -1122,11 +1129,9 @@ void ShellWindow::navApply(const NavSnap &snap)
 {
     m_navRestoring = true;
     // 恢复页面前先切回快照中的音源。
-    if (!snap.src.isEmpty() && snap.src != SourceCatalog::instance()->currentSourceId()) {
-        SourceCatalog::instance()->setCurrentSourceId(snap.src);
-        Config::instance()->set_musicSourceId(snap.src);
-        m_sourceBox->selectData(snap.src);
-    }
+    auto *catalog = SourceCatalog::instance();
+    if (catalog->isEnabled(snap.src))
+        catalog->setCurrentSourceId(snap.src);
     // 切回目标库后再恢复它的搜索词与分类。
     if (snap.localMode != m_localMode) {
         m_localMode = snap.localMode;
@@ -1272,74 +1277,31 @@ void ShellWindow::navigateTo(PageId id)
 
 void ShellWindow::toggleLibraryMode()
 {
+    const auto *catalog = SourceCatalog::instance();
+    if (m_localMode && !catalog->isEnabled(catalog->currentSourceId()))
+        return;
     navPush();
-    m_localMode = !m_localMode;
-    Config::instance()->set_libraryMode(m_localMode ? QStringLiteral("local")
-                                                    : QStringLiteral("source"));
+    Config::instance()->set_libraryMode(m_localMode ? QStringLiteral("source")
+                                                    : QStringLiteral("local"));
+}
+
+void ShellWindow::syncLibraryMode()
+{
+    refreshAccountRow();
+    // 启动时目录晚于配置到达，先显示本地库，保留用户偏好直到当前音源就绪。
+    const auto *catalog = SourceCatalog::instance();
+    const bool local = Config::instance()->libraryMode() != QLatin1String("source")
+        || !catalog->isEnabled(catalog->currentSourceId());
+    const bool changed = m_localMode != local;
+    m_localMode = local;
     syncSearchInput();
     rebuildNav();
-    switchPage(m_localMode ? PageLocalHome : PageSourceHome);
-}
-
-void ShellWindow::refreshSourceSwitcher()
-{
-    // 仅显示目录中已启用的音源。
-    SourceCatalog *catalog = SourceCatalog::instance();
-    const QVariantList sources = catalog->sources();
-    qInfo() << "[shell] refreshSourceSwitcher: catalog rows =" << sources.size()
-            << "current =" << catalog->currentSourceId();
-    refreshAccountRow();
-    if (m_updatingBox || sources.isEmpty())
+    if (m_navRestoring)
         return;
-    // 目录可能在下拉菜单打开期间刷新。此时清空选项会关闭菜单，
-    // 因此延迟到菜单关闭后再更新一次。
-    if (m_sourceBox->isPopupOpen()) {
-        qInfo() << "[shell] source box popup open — defer repopulate";
-        QTimer::singleShot(0, this, [this] {
-            if (!m_updatingBox && !m_sourceBox->isPopupOpen())
-                refreshSourceSwitcher();
-        });
-        return;
-    }
-    m_updatingBox = true;
-    const QSignalBlocker blocker(m_sourceBox);
-    m_sourceBox->clear();
-    for (const QVariant &entry : sources) {
-        const QVariantMap info = entry.toMap();
-        if (!info.value(QStringLiteral("enabled")).toBool())
-            continue;
-        const QString id = info.value(QStringLiteral("id")).toString();
-        if (id.isEmpty())
-            continue;
-        m_sourceBox->addItem_(info.value(QStringLiteral("name")).toString(), id);
-    }
-    m_updatingBox = false;
-    if (m_sourceBox->count() == 0)
-        return;
-    // 恢复上次源：持久化的字符串 id（Config.musicSourceId）优先，其次目录当前源
-    const QString wanted = Config::instance()->musicSourceId();
-    if (!wanted.isEmpty() && m_sourceBox->selectData(wanted))
-        return;
-    m_sourceBox->setCurrentIndex(0);
-    // 首次启动没有保存的音源时，使用首个已启用的音源。
-    if (catalog->currentSourceId().isEmpty()) {
-        const QVariant first = m_sourceBox->itemData(0);
-        if (first.isValid())
-            applySource(first.toString());
-    }
-}
-
-void ShellWindow::applySource(const QString &id)
-{
-    // 用户主动切换音源时进入首页，恢复历史时由 navApply 还原页面。
-    if (id.isEmpty() || id == SourceCatalog::instance()->currentSourceId())
-        return;
-    SourceCatalog::instance()->setCurrentSourceId(id);
-    Config::instance()->set_musicSourceId(id);
-    m_sourceBox->selectData(id);
-    resetOnlineView();
-    m_breadcrumb->setText(QStringLiteral("%1  ·  源已切换").arg(
-        pageTitle(static_cast<PageId>(m_pages->currentIndex()))));
+    if (!m_localMode)
+        resetOnlineView();
+    else if (changed)
+        switchPage(PageLocalHome);
 }
 
 void ShellWindow::resetOnlineView()

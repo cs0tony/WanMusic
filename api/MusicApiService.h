@@ -281,6 +281,7 @@ private:
 
     // 音源插件：目录合并、应用动作 → api.sourceRequest 路由与回包整形。
     void connectSourceCatalog();
+    void restoreSourceSelection();
     void mergeSourceEntries();
     bool isSourceEntry(int source) const;
     void sendSourceRpc(const QString &action, const QVariantMap &args, int resolvedSource,

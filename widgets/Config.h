@@ -112,7 +112,7 @@ public:
     /* musicSourceId 为目录中的音源 ID，与 mainMusicSource 句柄互相映射 */ \
     set(QString, musicSourceId, QString()) \
     /* libraryMode 用于启动时恢复侧栏模式，"local" 为本地库，"source" 为音源 */ \
-    set(QString, libraryMode, QStringLiteral("source")) \
+    set(QString, libraryMode, QStringLiteral("local")) \
     set(int, cacheSize, 500) \
     set(bool, noWindowKit, false) \
     set(bool, displayFps, false) \
