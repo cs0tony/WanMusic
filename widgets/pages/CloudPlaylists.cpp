@@ -344,20 +344,7 @@ void CloudPlaylists::showSongInfo(QWidget *parent, const QVariantMap &row)
     cover->setSurfaceRole(QWTheme::Role::ChipBg);
     cover->setPlaceholder(QStringLiteral("disc"));
     cover->setGlyphPixelSize(24);
-    const QString coverUrl = PageKit::resolveCoverUrl(
-        row.value(QStringLiteral("cover")).toString(), 160);
-    if (!coverUrl.isEmpty()) {
-        const QPointer<QWCoverBox> coverGuard(cover);
-        cover->setLoading(true);
-        CoverLoader::instance()->fetch(coverUrl, 160,
-                                       [coverGuard](const QPixmap &pm) {
-            if (!coverGuard)
-                return;
-            coverGuard->setLoading(false);
-            if (!pm.isNull())
-                coverGuard->setCoverPixmap(pm);
-        });
-    }
+    cover->setCoverSource(row.value(QStringLiteral("cover")).toString(), CoverSize::Compact);
     auto *title = songInfoText(head, row.value(QStringLiteral("title")).toString());
     QFont tf = title->font();
     tf.setPixelSize(16);

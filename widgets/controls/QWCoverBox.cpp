@@ -2,6 +2,7 @@
 
 #include "QWCoverBox.h"
 
+#include "CoverLoader.h"
 #include "QWIcon.h"
 #include "QWStageColors.h"
 #include "QWLoadingOverlay.h"
@@ -192,8 +193,55 @@ void QWCoverBox::setSurfaceRole(QWTheme::Role role)
 
 void QWCoverBox::setCoverPixmap(const QPixmap &pm)
 {
+    ++m_coverRequest;
+    m_coverUrl.clear();
+    m_requestPixels = 0;
+    if (m_manageLoading)
+        setLoading(false);
+    m_manageLoading = false;
     m_pixmap = pm;
     update();
+}
+
+void QWCoverBox::setCoverSource(const QString &url, int requestPixels, bool showLoading)
+{
+    if (m_coverUrl != url || m_requestPixels != requestPixels) {
+        m_pixmap = {};
+        update();
+    } else if (!m_pixmap.isNull()) {
+        return;
+    }
+    m_coverUrl = url;
+    m_requestPixels = requestPixels;
+    m_manageLoading = showLoading;
+    if (m_manageLoading)
+        setLoading(!url.isEmpty() && m_pixmap.isNull());
+    loadCover();
+}
+
+void QWCoverBox::loadCover()
+{
+    const auto request = ++m_coverRequest;
+    if (m_coverUrl.isEmpty())
+        return;
+    CoverLoader::instance()->fetch(m_coverUrl, {m_requestPixels, qMin(width(), height())}, this,
+        [self = QPointer(this), request](const QPixmap &pm) {
+            if (!self || request != self->m_coverRequest)
+                return;
+            if (self->m_manageLoading)
+                self->setLoading(false);
+            if (!pm.isNull()) {
+                self->m_pixmap = pm;
+                self->update();
+            }
+        });
+}
+
+bool QWCoverBox::event(QEvent *e)
+{
+    if (e->type() == QEvent::DevicePixelRatioChange)
+        loadCover();
+    return QWidget::event(e);
 }
 
 void QWCoverBox::setLoading(bool on)
@@ -323,6 +371,7 @@ void QWCoverBox::paintEvent(QPaintEvent *)
         return;
     }
     // 位图：居中裁切 + 同形状圆角裁片（QLabel 方角位图混排伪影的根治点）
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
     p.setClipPath(clipPath());
     const QSizeF box(rect().size());
     const QSizeF src(m_pixmap.size().isEmpty() ? box : QSizeF(m_pixmap.size()));

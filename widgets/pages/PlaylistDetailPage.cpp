@@ -27,7 +27,6 @@
 #include <QHash>
 #include <QHelpEvent>
 #include <QLabel>
-#include <QPointer>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSet>
@@ -290,20 +289,8 @@ void PlaylistDetailPage::rebuildHeader(const QString &title, const QString &cove
     m_titleLabel->setText(title);
     m_metaLabel->clear();
     m_descLabel->setDescription(description, isShow());
-    // The header survives route changes. Ignore late replies for older
-    // titles, including the card thumbnail once show() supplies a new URL.
-    if (m_cover != cover || cover.isEmpty())
-        m_coverLabel->setCoverPixmap({});
     m_cover = cover;
-    m_coverLabel->setLoading(!cover.isEmpty());
-    if (cover.isEmpty())
-        return;
-    CoverLoader::instance()->fetch(cover, 264, [page = QPointer(this), cover](const QPixmap &pm) {
-        if (!page || page->m_cover != cover)
-            return;
-        page->m_coverLabel->setLoading(false);
-        page->m_coverLabel->setCoverPixmap(pm);
-    });
+    m_coverLabel->setCoverSource(cover, CoverSize::Detail);
 }
 
 void PlaylistDetailPage::openPlaylist(const QString &id, const QString &title,

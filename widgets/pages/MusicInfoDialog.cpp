@@ -255,7 +255,7 @@ public:
         p->setFont(f);
         p->setPen(t->color(QWTheme::Role::Ink2));
         const auto avatar = CoverLoader::instance()->forPaint(
-            idx.data(CommentModel::AvatarRole).toString(), av.width(), opt.widget, idx);
+            idx.data(CommentModel::AvatarRole).toString(), {av.width() * 3, av.width()}, opt.widget, idx);
         if (avatar.isNull()) {
             p->drawText(av, Qt::AlignCenter, author.text.left(1).toUpper());
         } else {
@@ -414,17 +414,7 @@ void MusicInfoDialog::openAt(QWidget *parent, bool comments)
         cover = eng->urlStr();
     if (cover == QLatin1String("qrc:/WanMusic/resources/app/rainbowMusicIcon.jpg"))
         cover.clear();
-    const QPointer<QWCoverBox> coverGuard(d->m_cover);
-    if (!cover.isEmpty()) {
-        coverGuard->setLoading(true);
-        CoverLoader::instance()->fetch(cover, 128, [coverGuard](const QPixmap &pm) {
-            if (!coverGuard)
-                return;
-            coverGuard->setLoading(false);
-            if (!pm.isNull())
-                coverGuard->setCoverPixmap(pm);
-        });
-    }
+    d->m_cover->setCoverSource(cover, CoverSize::Compact);
 
     // 首次布局前选中目标页，避免快速回包时沿用信息页的高度。
     // 对话框挂入窗口后才请求，确保同步报错也能显示重试入口。

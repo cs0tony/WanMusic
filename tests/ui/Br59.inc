@@ -449,12 +449,13 @@ void runBr59Checks(ShellWindow *shell, const QString &dir)
     sample.fill(Qt::blue);
     if (!check("hot-image", sample.save(hot))) return;
     auto *covers = CoverLoader::instance();
-    covers->fetch(hot, 264, [](const QPixmap &) {});
-    if (!check("hot-cached", waitForUi([&] { return !covers->cached(hot, 264).isNull(); }))) return;
+    const CoverSize detailSize{CoverSize::Detail, 212};
+    covers->fetch(hot, detailSize, show, [](const QPixmap &) {});
+    if (!check("hot-cached", waitForUi([&] { return !covers->cached(hot, detailSize, show).isNull(); }))) return;
     show->openBrowseDetail("show", "book", "旧书", cold);
     show->openBrowseDetail("show", "filtered", "新书", hot);
     auto *art = show->findChild<QWCoverBox *>();
-    check("late-cover", waitForUi([&] { return !covers->cached(cold, 264).isNull(); })
+    check("late-cover", waitForUi([&] { return !covers->cached(cold, detailSize, show).isNull(); })
           && art && !art->isLoading() && !art->coverPixmap().isNull()
           && art->coverPixmap().toImage().pixelColor(0, 0) == Qt::blue);
     shell->openPage(0);

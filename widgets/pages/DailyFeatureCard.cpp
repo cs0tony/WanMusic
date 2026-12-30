@@ -416,17 +416,20 @@ void DailyFeatureCard::setCovers(const QStringList &urls)
 {
     // fetch 缓存命中时同步回调。空图也要占槽，唱片贴标始终对应第一首。
     invalidateFrame();
-    m_coverUrls = urls.mid(0, 3);
-    m_covers = QList<QPixmap>(m_coverUrls.size());
-    m_tint = {};
+    if (m_coverUrls != urls.mid(0, 3)) {
+        m_coverUrls = urls.mid(0, 3);
+        m_covers = QList<QPixmap>(m_coverUrls.size());
+        m_tint = {};
+    }
     update();
     const QPointer<DailyFeatureCard> self(this);
     for (int i = 0; i < m_coverUrls.size(); ++i) {
         const QString url = m_coverUrls.at(i);
         if (url.isEmpty())
             continue;
-        CoverLoader::instance()->fetch(url, 256, [self, i, url](const QPixmap &pm) {
-            if (!self || pm.isNull() || self->m_coverUrls.value(i) != url)
+        const CoverSize size{i ? CoverSize::Compact : CoverSize::Card, kSleeve - 18 * i};
+        CoverLoader::instance()->fetch(url, size, this, [self, i, url, dpr = devicePixelRatioF()](const QPixmap &pm) {
+            if (!self || pm.isNull() || self->m_coverUrls.value(i) != url || self->devicePixelRatioF() != dpr)
                 return;
             self->invalidateFrame();
             self->m_covers[i] = pm;

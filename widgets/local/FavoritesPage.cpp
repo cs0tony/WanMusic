@@ -125,7 +125,7 @@ void SwipeRowWidget::applyRowToItem()
     m_item->setTitle(title.isEmpty() ? QStringLiteral("未知曲目") : title);
     m_item->setSubtitle(m_row.value(QStringLiteral("artist")).toString());
     m_item->setCoverProvider([this] {
-        return CoverLoader::instance()->forPaint(favoriteCover(m_row), 44, m_item);
+        return CoverLoader::instance()->forPaint(favoriteCover(m_row), {CoverSize::Row, 44}, m_item);
     });
     m_item->setInfoText(sourceBadge());
     // 时长（快照毫秒）：无真值不占位

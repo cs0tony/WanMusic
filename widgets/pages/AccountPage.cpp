@@ -29,7 +29,6 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QMenu>
-#include <QPointer>
 #include <QStyle>
 #include <QStackedWidget>
 #include <QTabBar>
@@ -131,7 +130,8 @@ public:
         const QString coverUrl = row.value(QStringLiteral("cover")).toString();
         QPainterPath path;
         path.addRoundedRect(coverRect, 6, 6);
-        const QPixmap pm = CoverLoader::instance()->forPaint(coverUrl, 96, opt.widget, idx);
+        const QPixmap pm = CoverLoader::instance()->forPaint(
+            coverUrl, {CoverSize::Row, coverRect.width()}, opt.widget, idx);
         p->save();
         if (pm.isNull()) {
             p->fillPath(path, t->color(QWTheme::Role::Raised));
@@ -143,6 +143,7 @@ public:
             p->drawText(coverRect, Qt::AlignCenter, QWIcon::glyph(QStringLiteral("music")));
         } else {
             p->setClipPath(path);
+            p->setRenderHint(QPainter::SmoothPixmapTransform);
             p->drawPixmap(coverRect, pm);
         }
         p->restore();
@@ -452,22 +453,7 @@ void AccountPage::refreshHeader()
                               : QStringLiteral("%1 · 登录后同步收藏与云歌单")
                                     .arg(catalog->sourceName(m_sourceId)));
 
-    const QString avatarUrl = info.value(QStringLiteral("avatar")).toString();
-    m_avatarUrl = avatarUrl;
-    const QPointer<QWCoverBox> avatarGuard(m_avatar);
-    if (avatarUrl.isEmpty()) {
-        avatarGuard->setCoverPixmap(QPixmap());
-        avatarGuard->setLoading(false);
-    } else {
-        avatarGuard->setLoading(true);
-        CoverLoader::instance()->fetch(avatarUrl, 128, [this, avatarGuard, avatarUrl](const QPixmap &pm) {
-            if (!avatarGuard || avatarUrl != m_avatarUrl)
-                return;
-            avatarGuard->setLoading(false);
-            if (!pm.isNull())
-                avatarGuard->setCoverPixmap(pm);
-        });
-    }
+    m_avatar->setCoverSource(info.value(QStringLiteral("avatar")).toString(), m_avatar->width() * 3);
 
     loadTabData();
 }

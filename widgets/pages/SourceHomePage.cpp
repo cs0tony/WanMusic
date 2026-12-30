@@ -9,6 +9,7 @@
 #include "playback/Playback.h"
 #include "RadioSession.h"
 #include "api/SourceCatalog.h"
+#include "widgets/controls/QWCoverBox.h"
 #include "widgets/controls/QWElidedLabel.h"
 #include "widgets/controls/QWIcon.h"
 #include "widgets/controls/QWOverlayScrollBar.h"
@@ -17,31 +18,8 @@
 #include <QDate>
 #include <QGuiApplication>
 #include <QLabel>
-#include <QPainter>
-#include <QPainterPath>
-#include <QPointer>
 #include <QScrollArea>
 #include <QVBoxLayout>
-
-namespace {
-
-QPixmap roundedCover(const QPixmap &pm, int side, int radius)
-{
-    QPixmap out(side, side);
-    out.fill(Qt::transparent);
-    QPainter p(&out);
-    p.setRenderHint(QPainter::Antialiasing);
-    QPainterPath path;
-    path.addRoundedRect(0, 0, side, side, radius, radius);
-    p.setClipPath(path);
-    QPixmap src = pm;
-    const qreal s = qMin<qreal>(src.width(), src.height());
-    QRectF crop((src.width() - s) / 2, (src.height() - s) / 2, s, s);
-    p.drawPixmap(QRect(0, 0, side, side), src, crop);
-    return out;
-}
-
-} // namespace
 
 SourceHomePage::SourceHomePage(QWidget *parent)
     : CachedPage(parent)
@@ -68,7 +46,8 @@ SourceHomePage::SourceHomePage(QWidget *parent)
     auto *hl = new QHBoxLayout(head);
     hl->setContentsMargins(QWPage::kHeaderInner);
     hl->setSpacing(14);
-    m_headCover = new QLabel(head);
+    m_headCover = new QWCoverBox(head);
+    m_headCover->setCornerRadius(10);
     m_headCover->setFixedSize(48, 48);
     m_headCover->hide();
     hl->addWidget(m_headCover);
@@ -206,17 +185,8 @@ void SourceHomePage::rebuild()
         m_subtitle->hide();
     }
     const QString headUrl = data.imageUrl;
-    m_headCover->clear();
-    if (!headUrl.isEmpty()) {
-        m_headCover->show();
-        const QPointer<SourceHomePage> self(this);
-        CoverLoader::instance()->fetch(headUrl, 96, [self, headUrl](const QPixmap &got) {
-            if (self && self->m_homeData.imageUrl == headUrl && !got.isNull())
-                self->m_headCover->setPixmap(roundedCover(got, 48, 10));
-        });
-    } else {
-        m_headCover->hide();
-    }
+    m_headCover->setVisible(!headUrl.isEmpty());
+    m_headCover->setCoverSource(headUrl, CoverSize::Player, false);
 
     // 首页首个含曲目的分区用作每日推荐。
     m_dailyPage.clear();

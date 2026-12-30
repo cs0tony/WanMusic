@@ -276,11 +276,28 @@ void RadioCard::loadCover(int slot, const QString &url)
     m_covers[slot] = {};
     if (slot == 0)
         m_tint = {};
+    fetchCover(slot);
+}
+
+bool RadioCard::event(QEvent *e)
+{
+    if (e->type() == QEvent::DevicePixelRatioChange) {
+        fetchCover(0);
+        fetchCover(1);
+    }
+    return QWidget::event(e);
+}
+
+void RadioCard::fetchCover(int slot)
+{
+    const QString url = m_urls[slot];
     if (url.isEmpty())
         return;
-    CoverLoader::instance()->fetch(url, slot ? 400 : 600,
-        [self = QPointer<RadioCard>(this), slot, url](const QPixmap &pm) {
-            if (!self || self->m_urls[slot] != url || pm.isNull())
+    // 按布局允许的最大边长缩图，卡片收窄时无需再请求。
+    const CoverSize size{slot ? CoverSize::Card : CoverSize::Detail, slot ? 200 : 232};
+    CoverLoader::instance()->fetch(url, size, this,
+        [self = QPointer(this), slot, url, dpr = devicePixelRatioF()](const QPixmap &pm) {
+            if (!self || self->m_urls[slot] != url || pm.isNull() || self->devicePixelRatioF() != dpr)
                 return;
             self->m_covers[slot] = pm;
             if (slot == 0)

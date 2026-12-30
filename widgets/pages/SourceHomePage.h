@@ -9,6 +9,7 @@
 #include "CachedPage.h"
 
 class QLabel;
+class QWCoverBox;
 class DailyFeatureCard;
 class BrowseSections;
 
@@ -33,7 +34,7 @@ private:
 
     QLabel *m_title = nullptr;
     QLabel *m_subtitle = nullptr;
-    QLabel *m_headCover = nullptr;   // 顶行 48 封面（数据带 imageUrl 才显示）
+    QWCoverBox *m_headCover = nullptr;   // 顶行 48 封面（数据带 imageUrl 才显示）
     DailyFeatureCard *m_dailyCard = nullptr;
     BrowseSections *m_sections = nullptr;
     QString m_sourceId;

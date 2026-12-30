@@ -18,6 +18,7 @@ signals:
     void artistRequested(const QString &id, const QString &name);
 
 protected:
+    bool event(QEvent *) override;
     void paintEvent(QPaintEvent *) override;
     void resizeEvent(QResizeEvent *) override;
 
@@ -25,6 +26,7 @@ private:
     void refresh();
     void layoutCard();
     void loadCover(int slot, const QString &url);
+    void fetchCover(int slot);
     void refreshLike(const QString &id);
     void setLiked(bool liked);
     void toggleLike();

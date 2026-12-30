@@ -444,13 +444,7 @@ void PlayBarWidget::refreshCover()
     if (m_coverUrl == url)
         return;
     m_coverUrl = url;
-    m_cover->setCoverPixmap({});
-    if (url.isEmpty())
-        return;
-    CoverLoader::instance()->fetch(url, 64, [self = QPointer<PlayBarWidget>(this), url](const QPixmap &pm) {
-        if (self && self->m_coverUrl == url)
-            self->m_cover->setCoverPixmap(pm);
-    });
+    m_cover->setCoverSource(url, CoverSize::Player, false);
 }
 
 void PlayBarWidget::applySeek(qint64 ms)

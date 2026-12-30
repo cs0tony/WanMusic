@@ -148,7 +148,7 @@ public:
         // 封面（44 圆角 10；无封面画占位面 + music 字形）
         const QRect coverRect(rect.x() + 6, rect.y() + 6, 44, 44);
         auto *loader = CoverLoader::instance();
-        const QPixmap pm = loader->forPaint(row.cover, 44, m_view, index);
+        const QPixmap pm = loader->forPaint(row.cover, {CoverSize::Row, coverRect.width()}, m_view, index);
         if (!pm.isNull()) {
             drawRounded(p, coverRect, pm, 10);
         } else {
@@ -659,7 +659,8 @@ public:
 
         p->save();
         p->setRenderHint(QPainter::Antialiasing);
-        const QPixmap pm = CoverLoader::instance()->forPaint(cover, coverSide, opt.widget, index);
+        const QPixmap pm = CoverLoader::instance()->forPaint(
+            cover, {CoverSize::Card, coverSide, true}, opt.widget, index);
         if (!pm.isNull()) {
             drawRounded(p, coverRect, pm, 12, m_circle);
         } else {

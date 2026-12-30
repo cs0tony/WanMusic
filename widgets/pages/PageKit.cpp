@@ -12,18 +12,8 @@
 #include "widgets/controls/QWWidgets.h"
 
 #include <QAbstractButton>
-#include <QAbstractItemView>
-#include <QBuffer>
-#include <QDir>
-#include <QFutureWatcher>
-#include <QtConcurrentRun>
-#include <QThreadPool>
 #include <QHBoxLayout>
-#include <QImageReader>
 #include <QMouseEvent>
-#include <QNetworkAccessManager>
-#include <QNetworkReply>
-#include <QNetworkRequest>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPointer>
@@ -97,11 +87,10 @@ void PageKit::paintRoundedCover(QPainter *p, const QRectF &rc, const QPixmap &pm
         p->setPen(QWTheme::instance()->color(QWTheme::Role::Ink2));
         p->drawText(rc, Qt::AlignCenter, QWIcon::glyph(QStringLiteral("music")));
     } else {
-        QPixmap scaled = pm;
-        // 居中裁方
-        qreal side = qMin<qreal>(scaled.width(), scaled.height());
-        QRectF src((scaled.width() - side) / 2.0, (scaled.height() - side) / 2.0, side, side);
-        p->drawPixmap(rc, scaled, src);
+        p->setRenderHint(QPainter::SmoothPixmapTransform);
+        const int side = qMin(pm.width(), pm.height());
+        const QRectF src((pm.width() - side) / 2.0, (pm.height() - side) / 2.0, side, side);
+        p->drawPixmap(rc, pm, src);
     }
     p->restore();
 }
@@ -159,14 +148,6 @@ void promptSignIn(const QString &sourceId)
                       }, QStringLiteral("登录"));
 }
 
-QString resolveCoverUrl(const QString &raw, int side)
-{
-    QString url = raw;
-    url.replace(QStringLiteral("%7Bsize%7D"), QString::number(side), Qt::CaseInsensitive);
-    url.replace(QStringLiteral("{size}"), QString::number(side));
-    return url;
-}
-
 QString fmtCount(qint64 n)
 {
     if (n >= 10000)
@@ -189,185 +170,6 @@ QString fmtDuration(qint64 ms)
 }
 
 } // namespace PageKit
-
-// ------------------------------------------------------------- CoverLoader
-
-CoverLoader *CoverLoader::instance()
-{
-    static CoverLoader s_loader;
-    return &s_loader;
-}
-
-namespace {
-QString coverKey(const QString &url, int side)
-{
-    // 不把 URL 中的 %xx（如 %20）误作 QString::arg 的后续占位符。
-    return QString::number(side) + QLatin1Char(':') + url;
-}
-
-// 外层滚动页中的列表可高达几千行；只考虑祖先裁剪后实际可见的部分。
-QRect visibleTarget(const QWidget *widget, const QModelIndex &index)
-{
-    if (!widget || !widget->isVisible())
-        return {};
-    if (const auto *view = qobject_cast<const QAbstractItemView *>(widget)) {
-        if (!index.isValid() || index.model() != view->model())
-            return {};
-        const QRect row = view->visualRect(index);
-        return view->viewport()->visibleRegion().intersects(row) ? row : QRect();
-    }
-    return widget->visibleRegion().isEmpty() ? QRect() : widget->rect();
-}
-}
-
-CoverLoader::CoverLoader()
-    : QObject(nullptr)
-    , m_nam(new QNetworkAccessManager(this))
-    , m_workers(new QThreadPool(this))
-    , m_cache(24 * 1024 * 1024)
-    , m_failed(2048)
-{
-    m_workers->setMaxThreadCount(3);
-}
-
-QPixmap CoverLoader::cached(const QString &raw, int side) const
-{
-    const auto *pm = m_cache.object(coverKey(PageKit::resolveCoverUrl(raw, side), side));
-    return pm ? *pm : QPixmap();
-}
-
-void CoverLoader::fetch(const QString &raw, int side, const Callback &cb)
-{
-    request(raw, side, nullptr, {}, cb);
-}
-
-QPixmap CoverLoader::forPaint(const QString &raw, int side, const QWidget *widget,
-                              const QModelIndex &index)
-{
-    return raw.isEmpty() ? QPixmap() : request(raw, side, widget, index, {});
-}
-
-QPixmap CoverLoader::request(const QString &raw, int side, const QWidget *widget,
-                             const QModelIndex &index, const Callback &cb)
-{
-    const QString url = PageKit::resolveCoverUrl(raw, side);
-    const QString key = coverKey(url, side);
-    if (const auto *pm = m_cache.object(key)) {
-        const QPixmap hit = *pm;
-        if (cb)
-            cb(hit);
-        return hit;
-    }
-    if (!cb && m_cacheOnly) {
-        auto pending = m_pending.find(key);
-        if (pending != m_pending.end())
-            pending->sampled = true;
-        return {};
-    }
-    const auto *failure = m_failed.object(key);
-    if (url.isEmpty() || (failure && !failure->hasExpired())) {
-        if (cb)
-            cb({});
-        return {};
-    }
-    if (!cb && visibleTarget(widget, index).isEmpty())
-        return {};
-
-    auto [it, first] = m_pending.tryEmplace(key);
-    if (cb) {
-        it->callbacks.append(cb);
-    } else {
-        const Target target(widget, index);
-        if (!it->targets.contains(target))
-            it->targets.append(target);
-    }
-    if (!first)
-        return {};
-
-    // 2x 物理像素覆盖 Retina；即使异常超大目标，32 位位图也可单张入缓存。
-    const int cap = 2 * qBound(32, side, 1024);
-    const QUrl source(url);
-    if (QDir::isAbsolutePath(url) || source.isLocalFile()) {
-        decode(key, cap, source.isLocalFile() ? source.toLocalFile() : url, {});
-        return {};
-    }
-    auto &sizes = m_downloads[url];
-    sizes.append({key, cap});
-    if (sizes.size() > 1)
-        return {};
-    QNetworkRequest req(source);
-    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
-                     QNetworkRequest::NoLessSafeRedirectPolicy);
-    req.setTransferTimeout(15000);
-    QNetworkReply *reply = m_nam->get(req);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, url] {
-        reply->deleteLater();
-        const auto sizes = m_downloads.take(url);
-        const auto data = reply->error() == QNetworkReply::NoError ? reply->readAll() : QByteArray();
-        for (const auto &[key, cap] : sizes) {
-            if (!data.isEmpty())
-                decode(key, cap, {}, data);
-            else
-                deliver(key, {});
-        }
-    });
-    return {};
-}
-
-void CoverLoader::decode(const QString &key, int cap, const QString &file, QByteArray data)
-{
-    auto *watcher = new QFutureWatcher<QImage>(this);
-    connect(watcher, &QFutureWatcher<QImage>::finished, this, [this, watcher, key] {
-        watcher->deleteLater();
-        deliver(key, QPixmap::fromImage(watcher->future().takeResult()));
-    });
-    // 工作线程只接触自有文件/字节，不保留视图、网络回复或加载器指针。
-    watcher->setFuture(QtConcurrent::run(m_workers, [cap, file, data = std::move(data)]() mutable {
-        QBuffer buffer(&data);
-        QImageReader reader;
-        if (file.isEmpty()) {
-            buffer.open(QIODevice::ReadOnly);
-            reader.setDevice(&buffer);
-        } else {
-            reader.setFileName(file);
-        }
-        const auto fit = [cap](QSize size) {
-            return size.scaled(cap, cap, Qt::KeepAspectRatio).expandedTo({1, 1});
-        };
-        const QSize size = reader.size();
-        if (size.isValid() && qMax(size.width(), size.height()) > cap)
-            reader.setScaledSize(fit(size));
-        QImage image = reader.read();
-        if (qMax(image.width(), image.height()) > cap)
-            image = image.scaled(fit(image.size()), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-        return std::move(image).convertToFormat(QImage::Format_ARGB32_Premultiplied);
-    }));
-}
-
-void CoverLoader::deliver(const QString &key, const QPixmap &pm)
-{
-    const Pending pending = m_pending.take(key);
-    if (pm.isNull()) {
-        // 固定冷却，无重试定时器；到期后的下一次真实需求才会重试。
-        m_failed.insert(key, new QDeadlineTimer(30000));
-    } else {
-        m_failed.remove(key);
-        m_cache.insert(key, new QPixmap(pm), pm.toImage().sizeInBytes());
-        if (pending.sampled)
-            emit sampledCoverReady();
-        for (const auto &[widget, index] : pending.targets) {
-            const QRect area = visibleTarget(widget, index);
-            if (area.isEmpty())
-                continue;
-            auto *target = const_cast<QWidget *>(widget.data());
-            if (auto *view = qobject_cast<QAbstractItemView *>(target))
-                target = view->viewport();
-            target->update(area);
-        }
-    }
-    for (const auto &cb : pending.callbacks)
-        cb(pm);
-}
 
 // ------------------------------------------------------------- FlowLayout
 
@@ -652,7 +454,8 @@ void CoverCard::paintEvent(QPaintEvent *)
     const QRect rc = coverRect();
     const int titleY = PageKit::kCardPadTop + m_w + 8;
 
-    const QPixmap cover = CoverLoader::instance()->forPaint(m_coverUrl, 256, this);
+    const QPixmap cover = CoverLoader::instance()->forPaint(
+        m_coverUrl, {CoverSize::Card, rc.width(), true}, this);
     if (cover.isNull()) {
         // 无封面占位（BrowseMediaCard：中性底 + 音符字形 opacity .5）
         QPainterPath path;

@@ -959,7 +959,7 @@ void PlayQueuePanel::bindTrack(QWListItem *row, int index, const QueueTrack &tra
     const int preview = m_previewId;
     row->setCoverProvider([this, row, index, preview, hint = track.cover] {
         const QString url = preview >= 0 ? hint : queue()->trackAt(index).cover;
-        return CoverLoader::instance()->forPaint(url, 64, row);
+        return CoverLoader::instance()->forPaint(url, {CoverSize::Row, 44}, row);
     }, true);
     row->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(row, &QWidget::customContextMenuRequested, this, [this, row, index, preview, track](QPoint pos) {

@@ -114,6 +114,8 @@ qt_add_executable(${PROJECT_NAME}
     # 加载动画与圆角封面
     widgets/controls/QWLoadingOverlay.h
     widgets/controls/QWLoadingOverlay.cpp
+    widgets/controls/CoverLoader.h
+    widgets/controls/CoverLoader.cpp
     widgets/controls/QWCoverBox.h
     widgets/controls/QWCoverBox.cpp
     # 在线音源、账户、歌单与搜索

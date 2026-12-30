@@ -24,7 +24,7 @@ public:
         auto *covers = CoverLoader::instance();
         if (covers->cacheOnly()) {
             maxHeight = qMax(maxHeight, event->rect().height());
-            covers->forPaint(uri, 42, this);
+            covers->forPaint(uri, {CoverSize::Row, 42}, this);
         }
         QPainter p(this);
         for (int y = 0; y < height(); y += 128) {
@@ -214,10 +214,10 @@ void ShellWindow::runBlurChecks()
               && bias(a,-9,sampleY) > 10 && bias(a,9,sampleY) < -10);
         check("bounded-render", bands->maxHeight > 0 && bands->maxHeight <= m_playBar->height());
         auto *loader = CoverLoader::instance();
-        check("no-prefetch", !loader->cacheOnly() && loader->cached(bands->uri, 42).isNull());
-        loader->forPaint(bands->uri, 42, bands);
+        check("no-prefetch", !loader->cacheOnly() && loader->cached(bands->uri, {CoverSize::Row, 42}, bands).isNull());
+        loader->forPaint(bands->uri, {CoverSize::Row, 42}, bands);
         settle(150);
-        check("normal-load", !loader->cached(bands->uri, 42).isNull());
+        check("normal-load", !loader->cached(bands->uri, {CoverSize::Row, 42}, bands).isNull());
         check("button-hits", hits(m_settingsBtn) && hits(m_titleBar->fullScreenButton())
               && hits(m_playBar->optionsButton()) && hits(m_playBar->queueButton()));
         auto *thumb = QWOverlayScrollBar::attachedBar(area);

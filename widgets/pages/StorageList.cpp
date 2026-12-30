@@ -90,7 +90,7 @@ public:
             QWTheme::drawRoundedFrame(p, r.adjusted(kPad, 1, -kPad, -1), 12,
                 theme->color(active ? Role::AccentSoft : Role::Hover), Qt::transparent, 0);
         const QRect box(r.left() + kPad + 8, r.y() + (r.height() - kCover) / 2, kCover, kCover);
-        const QPixmap art = CoverLoader::instance()->forPaint(row.cover, kCover, view, index);
+        const QPixmap art = CoverLoader::instance()->forPaint(row.cover, {CoverSize::Row, kCover}, view, index);
         if (art.isNull()) {
             QWTheme::drawRoundedFrame(p, box, 10, theme->color(Role::ChipBg), Qt::transparent, 0);
             glyph(p, box, row.icon, 22, active ? Role::Accent : Role::Ink2);

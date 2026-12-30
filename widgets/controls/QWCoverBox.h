@@ -25,6 +25,8 @@ public:
     void setSurfaceRole(QWTheme::Role role);        // 面底色（默认 Raised）
     // 位图：居中裁切（KeepAspectRatioByExpanding 语义）+ 圆角裁片；空图=占位
     void setCoverPixmap(const QPixmap &pm);
+    // 固定大小的封面随屏幕像素密度重新取图。播放条由播放器管理加载状态。
+    void setCoverSource(const QString &url, int requestPixels, bool showLoading = true);
     QPixmap coverPixmap() const { return m_pixmap; }
     void setLoading(bool on);        // 旋转弧线（内置 QWLoadingOverlay）
     bool isLoading() const;
@@ -45,12 +47,14 @@ signals:
     void clicked();
 
 protected:
+    bool event(QEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
     void paintEvent(QPaintEvent *event) override;
     void enterEvent(QEnterEvent *event) override;
     void leaveEvent(QEvent *event) override;
 
 private:
+    void loadCover();
     QPainterPath clipPath() const;   // 当前形态的圆角裁切路径
     void refreshHoverOverlay();      // 悬停层显隐重算（光标/loading/开关三真值）
 
@@ -60,6 +64,10 @@ private:
     int m_glyphPx = 16;
     QWTheme::Role m_surface = QWTheme::Role::Raised;
     QPixmap m_pixmap;
+    QString m_coverUrl;
+    int m_requestPixels = 0;
+    bool m_manageLoading = false;
+    quint64 m_coverRequest = 0;
     QWLoadingOverlay *m_loadingOverlay = nullptr;
     CoverHoverOverlay *m_hoverOverlay = nullptr;   // 惰性建（显式开启时）
     bool m_hoverEnabled = false;

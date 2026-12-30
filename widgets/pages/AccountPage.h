@@ -76,7 +76,6 @@ private:
     QString m_sourceId;
     quint64 m_playlistsRevision = 0;
     quint64 m_artistsRevision = 0;
-    QString m_avatarUrl;
 };
 
 #endif // WANMUSIC_PAGES_ACCOUNTPAGE_H

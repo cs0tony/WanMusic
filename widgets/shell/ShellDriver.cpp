@@ -701,7 +701,7 @@ void runHf30Checks(ShellWindow *shell, const QString &dir)
     const QString old = QStringLiteral("data:image/x-portable-pixmap,P3%0A1%201%0A255%0A255%20255%20255%0A");
     card->setCovers({urls.value(0), old, urls.value(2)});
     card->setCovers(urls);
-    check("stale-cover", waitForUi([&] { return !CoverLoader::instance()->cached(old, 256).isNull(); })
+    check("stale-cover", waitForUi([&] { return !CoverLoader::instance()->cached(old, {CoverSize::Compact, 138}, card).isNull(); })
           && hasStack());
     check("home", shell->grab().save(dir + "/home.png"));
     check("actions", play->text() == QStringLiteral("播放") && login->isVisible()
@@ -1020,10 +1020,13 @@ void runCd28Gallery(ShellWindow *shell, const QString &dir)
     row->setAttribute(Qt::WA_TransparentForMouseEvents);
     row->show();
     const QPointer<QWidget> guard(row);
-    CoverLoader::instance()->fetch(url, 256, [=](const QPixmap &pm) {
+    const auto remaining = std::make_shared<int>(2);
+    const auto decoded = [=](const QPixmap &pm) {
         if (!guard)
             return;
         cd28Check("decode", !pm.isNull());
+        if (--*remaining > 0)
+            return;
         auto *theme = QWTheme::instance();
         for (bool dark : {false, true}) {
             const QString key = dark ? QStringLiteral("dark") : QStringLiteral("light");
@@ -1046,7 +1049,9 @@ void runCd28Gallery(ShellWindow *shell, const QString &dir)
         delete row;
         qInfo() << "[cd28] sequence done";
         QApplication::quit();
-    });
+    };
+    for (auto *card : {rest, hover})
+        CoverLoader::instance()->fetch(url, {CoverSize::Card, card->contentWidth(), true}, card, decoded);
 }
 
 void sendWheel(QWidget *w, const QPointF &pos, int dy)

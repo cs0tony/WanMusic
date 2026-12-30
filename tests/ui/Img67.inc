@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // WANMUSIC_RW16_DRIVER=img67:DIR. Only synthetic metadata and loopback HTTP.
+#include "api/MygoConvert.h"
+#include "widgets/controls/QWCoverBox.h"
 #include "widgets/pages/PageKit.h"
 #include "widgets/pages/AccountPage.h"
 #include "widgets/pages/StorageList.h"
@@ -88,8 +90,9 @@ void runImg67(QWidget *shell, const QString &dir)
         auto *vp = view->viewport();
         vp->repaint();
         auto done = std::make_shared<int>(0);
-        for (int side : {64, 64, 44})
-            loader->fetch(base + "ok", side, [done](const QPixmap &pm) { *done += !pm.isNull(); });
+        for (int side : {38, 38, 44})
+            loader->fetch(base + "ok", {CoverSize::Row, side}, view,
+                          [done](const QPixmap &pm) { *done += !pm.isNull(); });
         struct Paints : QObject {
             QRegion rows;
             bool eventFilter(QObject *, QEvent *event) override {
@@ -110,7 +113,9 @@ void runImg67(QWidget *shell, const QString &dir)
         qInfo() << "[img67] updated" << paints.rows;
         check("repaint", paints.rows.contains(QPoint(50, 135)) && paints.rows.contains(QPoint(50, 189))
               && !paints.rows.contains(QPoint(50, 27)) && !paints.rows.contains(QPoint(50, 81)));
-        check("merged", hits["/ok"] == 1 && !hits["/clipped"] && loader->cached(base + "ok", 44).height() == 88);
+        check("merged", hits["/ok"] == 1 && !hits["/clipped"] &&
+              loader->cached(base + "ok", {CoverSize::Row, 44}, view).height()
+                  == qMin(128, qCeil(44 * view->devicePixelRatioF())));
         const auto snapshot = hits;
         wait(750);
         check("idle", hits == snapshot && hits["/404"] == 1 && hits["/bad"] == 1);
@@ -127,10 +132,10 @@ void runImg67(QWidget *shell, const QString &dir)
                 && until([&] { return hits["/404"] == 2 && hits["/bad"] == 2; }));
         }
         outer.verticalScrollBar()->setValue(54);
-        check("reveal", until([&] { return !loader->cached(base + "clipped", 64).isNull(); }));
+        check("reveal", until([&] { return !loader->cached(base + "clipped", {CoverSize::Row, 38}, view).isNull(); }));
         model.clear();
         QLabel hidden(&host);
-        loader->forPaint(base + "hidden", 64, &hidden);
+        loader->forPaint(base + "hidden", {CoverSize::Row, 38}, &hidden);
         wait(50);
         check("hidden", !hits.value("/hidden"));
     }
@@ -142,9 +147,9 @@ void runImg67(QWidget *shell, const QString &dir)
         const QString missing = dir + "/missing.png";
         auto failures = std::make_shared<int>(0);
         const auto failed = [failures](const QPixmap &pm) { *failures += pm.isNull(); };
-        loader->fetch(missing, 44, failed);
+        loader->fetch(missing, {CoverSize::Row, 44}, &host, failed);
         check("missing", until([&] { return *failures == 1; }));
-        loader->fetch(missing, 44, failed);
+        loader->fetch(missing, {CoverSize::Row, 44}, &host, failed);
         check("missing-cooldown", *failures == 2);
         LocalLibraryModel library;
         TrackRow row;
@@ -169,9 +174,14 @@ void runImg67(QWidget *shell, const QString &dir)
         wait(100);
         const auto cell = [&](QListView &view, int n) { return view.visualRect(view.model()->index(n, 0)); };
         const int side = cell(grid, 0).width() - 8;
-        check("local-size", until([&] { return loader->cached(file, 44).height() == 88
-            && loader->cached(file, side).height() == 2 * side; }));
-        qInfo() << "[img67] DPR" << grid.devicePixelRatioF() << "card px" << loader->cached(file, side).size();
+        const CoverSize card{CoverSize::Card, side, true};
+        const int tablePx = qMin(256, qCeil(44 * table.devicePixelRatioF()));
+        const int cardPx = qMin(256, 16 * qCeil(side * grid.devicePixelRatioF() / 16));
+        check("local-size", until([&] {
+            return loader->cached(file, {CoverSize::Row, 44}, &table).size() == QSize(tablePx, tablePx)
+                && loader->cached(file, card, &grid).size() == QSize(cardPx, cardPx);
+        }));
+        qInfo() << "[img67] DPR" << grid.devicePixelRatioF() << "card px" << loader->cached(file, card, &grid).size();
         check("local-shot", host.grab().save(dir + "/local.png"));
         const auto equalText = [&](QListView &view, QRect area) {
             const auto a = view.viewport()->grab(cell(view, 0)).toImage();
@@ -210,8 +220,8 @@ void runImg67(QWidget *shell, const QString &dir)
         }, {});
         storage.setGeometry(0, 144, 720, 132);
         storage.show();
-        check("account-storage", until([&] { return !loader->cached(base + "account", 96).isNull()
-            && !loader->cached(base + "storage", 44).isNull(); }));
+        check("account-storage", until([&] { return !loader->cached(base + "account", {CoverSize::Row, 48}, &lists).isNull()
+            && !loader->cached(base + "storage", {CoverSize::Row, 44}, &storage).isNull(); }));
         wait(80);
         const auto n = hits["/bad"];
         for (int i = 0; i < 10; ++i) {
@@ -224,8 +234,65 @@ void runImg67(QWidget *shell, const QString &dir)
         removed->show();
         removed->setData(base + "removed", "测试", "");
         removed->repaint();
+        const CoverSize removedSize{CoverSize::Card, removed->contentWidth(), true};
         delete removed;
-        check("destroyed", until([&] { return !loader->cached(base + "removed", 256).isNull(); }));
+        check("destroyed", until([&] { return !loader->cached(base + "removed", removedSize, &host).isNull(); }));
+    }
+
+    {
+        // 尺寸模板只决定下载版本。跨档调整网格宽度复用响应，固定 URL 不追加参数。
+        CoverCard card(&host);
+        const auto album = MygoConvert::album({{"imageUrl", base + "grid-%7Bsize%7D"}});
+        const QString url = album.value("cover").toString();
+        card.setData(url, "测试", "");
+        card.show();
+        const auto ready = [&] {
+            return !loader->cached(url, {CoverSize::Card, card.contentWidth(), true}, &card).isNull();
+        };
+        check("grid-template", until(ready) && hits["/grid-400"] == 1);
+        card.setCardSize(183, 0);
+        check("grid-resize-preview", !loader->forPaint(
+            url, {CoverSize::Card, card.contentWidth(), true}, &card).isNull());
+        check("grid-resize", until(ready) && hits["/grid-400"] == 1);
+        const auto track = MygoConvert::song({{"album", QVariantMap{{"imageUrl", base + "song-{size}"}}}});
+        QWCoverBox player(&host);
+        player.setFixedSize(40, 40);
+        player.setCoverSource(track.value("cover").toString(), CoverSize::Player);
+        check("player-template", until([&] { return !player.coverPixmap().isNull(); })
+              && hits["/song-120"] == 1 && !player.isLoading());
+        const auto ppm = QStringLiteral("data:image/x-portable-pixmap,P3%0A1%201%0A255%0A")
+            + QStringLiteral("%20").repeated(200);
+        const QString red = ppm + "255%200%200%0A", blue = ppm + "0%200%20255%0A";
+        player.setCoverSource(red, CoverSize::Player);
+        player.setCoverSource(blue, CoverSize::Player);
+        check("inline-key", until([&] {
+            auto first = loader->cached(red, {CoverSize::Player, 40}, &player).toImage();
+            auto second = player.coverPixmap().toImage();
+            return !first.isNull() && !second.isNull() &&
+                first.pixelColor(0, 0) == Qt::red && second.pixelColor(0, 0) == Qt::blue;
+        }));
+        // 缩小棋盘格应得到灰色。上下两条红边验证纵向照片取中心方形。
+        const int px = qCeil(44 * card.devicePixelRatioF());
+        QImage pattern(2 * px, 4 * px, QImage::Format_RGB32);
+        pattern.fill(Qt::red);
+        for (int y = px; y < 3 * px; ++y)
+            for (int x = 0; x < 2 * px; ++x)
+                pattern.setPixel(x, y, (x + y) % 2 ? qRgb(255, 255, 255) : qRgb(0, 0, 0));
+        const QString file = dir + "/pattern.png";
+        check("pattern-png", pattern.save(file));
+        const CoverSize row{CoverSize::Row, 44};
+        loader->fetch(file, row, &card, [](const QPixmap &) {});
+        check("downsample", until([&] {
+            auto image = loader->cached(file, row, &card).toImage();
+            if (image.size() != QSize(px, px))
+                return false;
+            for (int y : {0, px / 2, px - 1}) {
+                const auto color = image.pixelColor(px / 2, y);
+                if (qAbs(color.red() - 128) > 1 || color.red() != color.green())
+                    return false;
+            }
+            return true;
+        }));
     }
 
     constexpr int perPage = 8, count = 480;
@@ -255,7 +322,7 @@ void runImg67(QWidget *shell, const QString &dir)
             times.append(frame.nsecsElapsed() / 1000);
             if (!until([&] {
                 for (int r = start; r < start + perPage; ++r)
-                    if (loader->cached(base + id(r), 64).isNull())
+                    if (loader->cached(base + id(r), {CoverSize::Row, 44}, &songs).isNull())
                         return false;
                 return true;
             })) {
@@ -267,9 +334,11 @@ void runImg67(QWidget *shell, const QString &dir)
         }
         qInfo() << "[img67] back" << back << "bytes" << loader->cacheBytes()
                 << "requests" << total() << "peak" << peak;
-        const int resident = loader->cacheLimit() / (128 * 128 * 4);
+        const int px = qMin(128, qCeil(44 * songs.devicePixelRatioF()));
+        const int bytes = px * px * 4;
+        const int resident = qMin(count, int(loader->cacheLimit() / bytes));
         check(back ? "reverse" : "forward", total() == (back ? 2 * count - resident : count)
-            && loader->cacheBytes() == resident * 128 * 128 * 4 && peak <= loader->cacheLimit());
+            && loader->cacheBytes() >= resident * bytes && peak <= loader->cacheLimit());
     }
     std::sort(times.begin(), times.end());
     qInfo() << "[img67] scroll+repaint us n/p50/p95/max" << times.size()

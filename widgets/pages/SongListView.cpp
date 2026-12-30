@@ -825,8 +825,10 @@ void SongListView::paintRow(QPainter *p, const QStyleOptionViewItem &opt,
         p->drawText(date.baseline, date.text);
     }
 
+    p->setRenderHint(QPainter::SmoothPixmapTransform);
     const QPixmap cover = CoverLoader::instance()->forPaint(
-        row.value(QStringLiteral("cover")).toString(), 64, this, idx);
+        row.value(QStringLiteral("cover")).toString(), {CoverSize::Row, m_stacked ? kStkCover : kColCover},
+        this, idx);
     if (m_stacked) {
         QFont f = font();
         drawLink(Album, layout.album, album);

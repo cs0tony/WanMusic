@@ -5,23 +5,18 @@
 #define WANMUSIC_PAGES_PAGEKIT_H
 
 #include "api/SourceCatalog.h"
+#include "widgets/controls/CoverLoader.h"
 #include "widgets/controls/QWElidedTips.h"
 
 #include <QAbstractButton>
-#include <QCache>
-#include <QDeadlineTimer>
 #include <QElapsedTimer>
 #include <QLayout>
-#include <QPersistentModelIndex>
 #include <QPointer>
 #include <QPixmap>
 #include <QPixmapCache>
-#include <QScopedValueRollback>
 #include <QWidget>
 #include <functional>
 
-class QNetworkAccessManager;
-class QThreadPool;
 class QWButton;
 
 namespace PageKit {
@@ -32,9 +27,6 @@ void promptSignIn(const QString &sourceId);
 // Standard actions for a collection of tracks. The page owns the queue policy.
 QWButton *playButton(QWidget *parent, int height);
 QWButton *enqueueButton(QWidget *parent, int height);
-
-// 封面尺寸占位符支持 {size} 和 URL 转义后的 %7Bsize%7D。
-QString resolveCoverUrl(const QString &raw, int side = 256);
 
 // 播放量达到一万时以万为单位显示。
 QString fmtCount(qint64 n);
@@ -78,54 +70,6 @@ private:
     QString m_action;
     quint64 m_request = 0;
     bool m_loading = false;
-};
-
-// 异步加载封面，按 URL 和边长缓存。通过 setScaledSize 控制解码内存，回调在主线程执行。
-class CoverLoader final : public QObject
-{
-    Q_OBJECT
-public:
-    static CoverLoader *instance();
-
-    using Callback = std::function<void(const QPixmap &)>;
-
-    // raw 允许 {size}/%7Bsize%7D 模板；side 为目标边长像素。
-    void fetch(const QString &raw, int side, const Callback &cb);
-    // 同步取缓存（未命中返回空 pixmap）。
-    QPixmap cached(const QString &raw, int side) const;
-
-    // 列表绘制只借用位图。未命中时登记当前控件或委托行，成功后局部重绘。
-    QPixmap forPaint(const QString &raw, int side, const QWidget *widget,
-                     const QModelIndex &index = {});
-    // 离屏绘制只借用已有封面，禁止额外的下载、解码和本地元数据读取。
-    auto cacheOnlyScope() { return QScopedValueRollback<bool>(m_cacheOnly, true); }
-    bool cacheOnly() const { return m_cacheOnly; }
-    qsizetype cacheBytes() const { return m_cache.totalCost(); }
-    qsizetype cacheLimit() const { return m_cache.maxCost(); }
-
-signals:
-    void sampledCoverReady();
-
-private:
-    explicit CoverLoader();
-    bool m_cacheOnly = false;
-    using Target = QPair<QPointer<const QWidget>, QPersistentModelIndex>;
-    struct Pending {
-        bool sampled = false;
-        QList<Callback> callbacks;
-        QList<Target> targets;
-    };
-    QPixmap request(const QString &raw, int side, const QWidget *widget,
-                    const QModelIndex &index, const Callback &cb);
-    void decode(const QString &key, int cap, const QString &file, QByteArray data);
-    void deliver(const QString &key, const QPixmap &pm);
-
-    QNetworkAccessManager *m_nam = nullptr;
-    QThreadPool *m_workers = nullptr;
-    QCache<QString, QPixmap> m_cache;
-    QCache<QString, QDeadlineTimer> m_failed;
-    QHash<QString, Pending> m_pending;
-    QHash<QString, QList<QPair<QString, int>>> m_downloads; // 同 URL 的多个尺寸共用下载
 };
 
 class FlowLayout final : public QLayout
@@ -274,8 +218,10 @@ protected:
 private:
     bool event(QEvent *e) override
     {
-        if (e->type() == QEvent::FontChange || e->type() == QEvent::DevicePixelRatioChange)
+        if (e->type() == QEvent::FontChange)
             invalidateFrame();
+        else if (e->type() == QEvent::DevicePixelRatioChange)
+            setCovers(m_coverUrls);
         return m_tips.handle(this, e) || QAbstractButton::event(e);
     }
     QWElidedTips m_tips;

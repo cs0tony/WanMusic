@@ -76,7 +76,7 @@ QWCoverBox *tile(QWidget *parent, bool community, const QString &name, const QSt
     monogram();
     auto repaint = QObject::connect(QWTheme::instance(), &QWTheme::changed, box, monogram);
     if (!url.isEmpty()) {
-        CoverLoader::instance()->fetch(url, side, [guard = QPointer(box), repaint](const QPixmap &pm) {
+        CoverLoader::instance()->fetch(url, {side * 3, side}, box, [guard = QPointer(box), repaint](const QPixmap &pm) {
             if (guard && !pm.isNull()) {
                 QObject::disconnect(repaint);
                 guard->setCoverPixmap(pm);
