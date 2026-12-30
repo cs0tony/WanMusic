@@ -137,7 +137,7 @@ def macos(build, qt, stage, dest, ver):
     if not (contents / 'Resources/qml/QtQuick').is_dir():
         raise RuntimeError('Qt Quick modules missing')
     for exe in (host, binaries / 'WanMusic'):
-        run('lipo', '-verify_arch', platform.machine(), exe)
+        run('lipo', exe, '-verify_arch', platform.machine())
         linked = output('otool', '-L', exe).splitlines()[1:]
         for dependency in linked:
             path = dependency.strip().split(' (')[0]

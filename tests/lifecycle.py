@@ -31,22 +31,34 @@ with tempfile.TemporaryDirectory(prefix="wan-test-") as tmp:
                WANMUSIC_TEST_HOME='1', WANMUSIC_DATA_DIR=str(Path(tmp, 'data')),
                WANMUSIC_TEST_MODE='1',
                WANMUSIC_IPC_NAME="test-"+uuid.uuid4().hex)
-    children = []
+    logs = {}
     # The shell announces creation after constructing the actual Widgets window.
     created = re.compile(r'\[App\] [^\r\n]+ \d+ ms')
+    qml_error = re.compile(r'ReferenceError|TypeError|Cannot assign|Binding loop|Unable to assign'
+                           r'|is not a type|is not installed|qml:.*Error:')
+
+    def output(process):
+        return logs[process].read_text(encoding='utf-8', errors='replace')
+
+    def hello_count(daemon):
+        return output(daemon).count('completed AppHello')
+
     def wait_for(process, ready, description, timeout=15):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if process.poll() is not None:
                 raise RuntimeError(f'{description} exited with {process.returncode}')
-            if ready(output()):
+            if ready(output(process)):
                 return
             time.sleep(.1)
         raise TimeoutError(description)
 
-    def start(*args):
-        child = subprocess.Popen([binary, *args], env=env, stdout=log, stderr=log)
-        children.append(child)
+    def start(name, *args):
+        # Concurrent writers can split each other's readiness messages on Windows.
+        path = Path(tmp, f'{name}.log')
+        with path.open('xb') as log:
+            child = subprocess.Popen([binary, *args], env=env, stdout=log, stderr=subprocess.STDOUT)
+        logs[child] = path
         return child
 
     def stop(child):
@@ -58,35 +70,34 @@ with tempfile.TemporaryDirectory(prefix="wan-test-") as tmp:
                 child.kill()
                 child.wait()
 
-    def output():
-        return Path(tmp, 'events.log').read_text(errors='replace')
-    with open(Path(tmp, 'events.log'), 'wb') as log:
-        try:
-            if options.self_tests:
-                for flag in ('--self-check', '--ipc-self-test'):
-                    if start(flag).wait(timeout=20) != 0:
-                        raise RuntimeError(f'{flag} failed')
-            daemon = start('--daemon')
-            wait_for(daemon, lambda log: '[DaemonHost] Started on' in log, 'daemon startup')
-            for i in (1, 2):
-                ui = start('--ui')
-                wait_for(ui, lambda log: log.count('completed AppHello') >= i
-                         and len(created.findall(log)) >= i, f'Widgets window {i}')
-                time.sleep(settle_seconds)
-                if daemon.poll() is not None or ui.poll() is not None:
-                    raise RuntimeError('early exit')
-                if start().wait(timeout=10) != 0:
-                    raise RuntimeError('second instance failed to forward')
-                if daemon.poll() is not None or ui.poll() is not None:
-                    raise RuntimeError('forwarding replaced active process')
-                stop(ui)
-            if re.search(r'ReferenceError|TypeError|Cannot assign|Binding loop|Unable to assign'
-                         r'|is not a type|is not installed|qml:.*Error:', output()):
-                raise RuntimeError('QML errors')
-            prefix = 'self-check, IPC, ' if options.self_tests else ''
-            print(f'PASS: {prefix}two Widgets sessions, single-instance forwarding')
-        except Exception:
-            print(output()[-6000:], file=sys.stderr)
-            raise
-        finally:
-            for child in reversed(children): stop(child)
+    try:
+        if options.self_tests:
+            for flag in ('--self-check', '--ipc-self-test'):
+                if start(flag[2:], flag).wait(timeout=20) != 0:
+                    raise RuntimeError(f'{flag} failed')
+        daemon = start('daemon', '--daemon')
+        wait_for(daemon, lambda log: '[DaemonHost] Started on' in log, 'daemon startup')
+        for i in (1, 2):
+            previous_hellos = hello_count(daemon)
+            ui = start(f'ui-{i}', '--ui')
+            wait_for(ui, lambda log: created.search(log) and hello_count(daemon) > previous_hellos,
+                     f'Widgets window {i}')
+            time.sleep(settle_seconds)
+            if daemon.poll() is not None or ui.poll() is not None:
+                raise RuntimeError('early exit')
+            if start(f'forward-{i}').wait(timeout=10) != 0:
+                raise RuntimeError('second instance failed to forward')
+            if daemon.poll() is not None or ui.poll() is not None:
+                raise RuntimeError('forwarding replaced active process')
+            stop(ui)
+        if any(qml_error.search(output(child)) for child in logs):
+            raise RuntimeError('QML errors')
+        prefix = 'self-check, IPC, ' if options.self_tests else ''
+        print(f'PASS: {prefix}two Widgets sessions, single-instance forwarding')
+    except Exception:
+        for child, path in logs.items():
+            print(f'--- {path.name} ---\n{output(child)[-6000:]}', file=sys.stderr)
+        raise
+    finally:
+        for child in reversed(logs):
+            stop(child)
