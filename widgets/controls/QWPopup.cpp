@@ -616,7 +616,8 @@ void QWPopup::paintShadowAndBubble(QPainter *p, const QWTheme *theme, const QRec
     if (m_menuFrame)
         p->setCompositionMode(QPainter::CompositionMode_Source);
     const auto border = m_menuFrame ? QWTheme::Role::MenuBorder : QWTheme::Role::BubbleBorder;
+    const auto bg = m_menuFrame ? QWTheme::Role::MenuBg : QWTheme::Role::BubbleBg;
     QWTheme::drawRoundedFrame(p, bubble, kBubbleRadius,
-                              theme->color(QWTheme::Role::BubbleBg), theme->color(border), 1.0);
+                              theme->color(bg), theme->color(border), 1.0);
     p->restore();
 }

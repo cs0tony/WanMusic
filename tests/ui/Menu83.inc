@@ -4,7 +4,7 @@ static void checkSongMenu(ShellWindow *shell, const QString &dir)
 {
     for (bool dark : {false, true}) {
         QWTheme::instance()->setDark(dark);
-        const auto bg = QWTheme::instance()->color(QWTheme::Role::BubbleBg);
+        const auto bg = QWTheme::instance()->color(QWTheme::Role::MenuBg);
         OnlineListModel data;
         data.append(QVariantMap{{"hash", "menu83"}, {"title", "右键菜单"}, {"artist", "晴空"}});
         SongListView list(shell);

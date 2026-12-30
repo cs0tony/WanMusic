@@ -91,6 +91,7 @@ void QWTheme::fillColors(bool dark)
         set(int(Role::Warn),          QColor(0xd9, 0x9a, 0x3d));
         set(int(Role::BubbleBg),      QColor(0x2a, 0x2a, 0x2e));
         set(int(Role::BubbleBorder),  rgba(255, 255, 255, 0.14));
+        set(int(Role::MenuBg),        QColor(0x2a, 0x2a, 0x2e));
         set(int(Role::MenuBorder),    rgba(255, 255, 255, 0.10));
         set(int(Role::BubbleInk),     QColor(0xf0, 0xf0, 0xf4));
         set(int(Role::ScrollBar),     rgba(255, 255, 255, 0.16));
@@ -115,6 +116,7 @@ void QWTheme::fillColors(bool dark)
         set(int(Role::Warn),          QColor(0xb8, 0x7a, 0x2a));
         set(int(Role::BubbleBg),      QColor(0xfc, 0xfd, 0xff));
         set(int(Role::BubbleBorder),  rgba(0, 0, 0, 0.14));
+        set(int(Role::MenuBg),        QColor(0xf7, 0xf7, 0xf8));
         set(int(Role::MenuBorder),    rgba(0, 0, 0, 0.08));
         set(int(Role::BubbleInk),     QColor(0x44, 0x45, 0x47));
         set(int(Role::ScrollBar),     rgba(0, 0, 0, 0.18));
@@ -239,7 +241,7 @@ void QWTheme::installQss()
     // QSS 语义占位：%1..%19 依序 = WindowBg/SideBg/Ink/Ink2/Line/Hover/Accent/
     // AccentSoft/Raised/ChipBg/Danger/Success/Warn/BubbleBg/BubbleBorder/
     // BubbleInk/ScrollBar/ScrollBarHover/LyricBarOverlay；
-    // %21 = Press、%22 = CardShadow、%23 = DailyPlayInk、%24 = MenuBorder
+    // %21 = Press、%22 = CardShadow、%23 = DailyPlayInk、%24 = MenuBorder、%25 = MenuBg
         // QSS 语义 token（手写替换：QString::arg 的 %10+ 会被 %1 吞掉，不能用）
     const QHash<QString, QString> token = {
         { "%1",  colorName(Role::WindowBg) },
@@ -265,6 +267,7 @@ void QWTheme::installQss()
         { "%22", colorName(Role::CardShadow) },
         { "%23", colorName(Role::DailyPlayInk) },
         { "%24", colorName(Role::MenuBorder) },
+        { "%25", colorName(Role::MenuBg) },
     };
     QString qss = QStringLiteral(
         // 窗口背景
@@ -378,7 +381,7 @@ void QWTheme::installQss()
         "QMenu { background: %14; color: %16; border: 1px solid %15; border-radius: 10px; "
         "  padding: 6px; font-size: 13px; } "
         // 包含 1px 描边共内缩 4px，首尾选项的 6px 圆角与外框同心。
-        "QWContextMenu, QMenu#qt_edit_menu { border-color: %24; padding: 3px; } "
+        "QWContextMenu, QMenu#qt_edit_menu { background: %25; border-color: %24; padding: 3px; } "
         "QMenu::item { padding: 6px 24px 6px 12px; border-radius: 6px; } "
         "QMenu::item:selected { background: %8; color: %7; } "
         "QMenu::separator { height: 1px; background: %5; margin: 5px 8px; } "
@@ -406,7 +409,7 @@ void QWTheme::installQss()
     const auto tokenKey = [](int i) {
         return QStringLiteral("%") + QString::number(i);
     };
-    for (int i = 24; i >= 10; --i)
+    for (int i = 25; i >= 10; --i)
         qss.replace(tokenKey(i), token[tokenKey(i)]);
     for (int i = 1; i <= 9; ++i)
         qss.replace(tokenKey(i), token[tokenKey(i)]);

@@ -255,11 +255,11 @@ void ShellWindow::runDd13Driver()
         const qreal dpr = img.devicePixelRatio();
         const QPoint s = row->mapTo(popup, QPoint(4, row->height() / 2));
         const QColor got = img.pixelColor(int(s.x() * dpr), int(s.y() * dpr));
-        // token 多为半透明垫（AccentSoft 16%α / Hover 6%α）——先按气泡底
+        // token 多为半透明垫（AccentSoft 16%α / Hover 6%α）——先按菜单底
         // 合成到不透明域再比对（got = 实拍即合成色）
         QColor want = QWTheme::instance()->color(expect);
         if (want.alpha() < 255) {
-            const QColor bg = QWTheme::instance()->color(QWTheme::Role::BubbleBg);
+            const QColor bg = QWTheme::instance()->color(QWTheme::Role::MenuBg);
             const qreal wa = want.alphaF();
             want = QColor(int(want.red() * wa + bg.red() * (1 - wa)),
                           int(want.green() * wa + bg.green() * (1 - wa)),
