@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "Checks.h"
+#include <QCborMap>
 #include <QPainter>
+#include "api/MusicApiService.h"
 #include "api/SourceCatalog.h"
 #include "widgets/Config.h"
 #include "widgets/controls/QWDialogs.h"
@@ -603,7 +605,7 @@ void ShellWindow::runBg21Driver()
 
 // ─────────────────────────── 验收驱动 ───────────────────────────
 
-// WANMUSIC_TB21_DRIVER=geom|switch|shots（[:目录]，默认
+// WANMUSIC_TB21_DRIVER=geom|empty|unselected|restored|switch|shots（[:目录]，默认
 // /Users/Shared/wanmusic-tb21-rig/shots）——侧栏快速切换行「源选择器+切换钮」
 // 一致性常驻断言 + 本地模式切源端到端。
 //   geom：深浅双主题各一遍——①高度断言（选择器==切换钮==30；侧栏 36/32
@@ -612,6 +614,8 @@ void ShellWindow::runBg21Driver()
 //     两套 #201d20/#ffffff 各测）④行特写实拍×2（tb21-row-{dark,light}.png）。
 //   像素口径：整窗 in-app grab，采样点=两件左上/右下内缩 5px（圆角半径 9 的
 //     弧心距 5.66px，处于纯填充区且避开字形墨/边框环/箭头带）。
+//   empty：空目录。unselected：已装未选，随后模拟握手配置晚于目录到达。
+//   restored：启动前已持久化有效 ID，且上次处于音乐源模式。
 //   switch：本地模式选源端到端（音乐源选择器③ 放开后的验收锚）——combo activated
 //     真链路（用户路径同一 connect）：本地→直选源→进源模式+落源首页+目录/
 //     持久化双写→切回本地→（第二轮）再选源→切回本地。
@@ -653,6 +657,60 @@ void ShellWindow::runTb21Driver()
             qWarning() << "[tb21] shot FAILED" << tag;
     };
 
+    if (mode == QLatin1String("empty") || mode == QLatin1String("unselected")
+        || mode == QLatin1String("restored")) {
+        auto *poll = new QTimer(this);
+        auto *catalog = SourceCatalog::instance();
+        auto *cfg = Config::instance();
+        connect(poll, &QTimer::timeout, this, [=, this, tries = 0]() mutable {
+            if (++tries < 100 && (!catalog->ready()
+                || (mode != QLatin1String("empty") && m_sourceBox->count() == 0)))
+                return;
+            poll->stop();
+            poll->deleteLater();
+            bool passed = true;
+            const auto expect = [&](const QString &name, bool ok) {
+                check(name, ok);
+                passed &= ok;
+            };
+            expect("catalog-loaded", catalog->ready());
+            if (mode != QLatin1String("restored")) {
+                expect("local-default", m_localMode && cfg->libraryMode() == QLatin1String("local")
+                       && m_pages->currentWidget() == m_localContainer);
+                expect("no-implicit-source", cfg->musicSourceId().isEmpty()
+                       && catalog->currentSourceId().isEmpty()
+                       && MusicApiService::instance()->songSource() == -1
+                       && m_sourceBox->currentIndex() == -1);
+                expect("selector-enabled-with-options",
+                       m_sourceBox->isEnabled() == (mode == QLatin1String("unselected")));
+                expect("toggle-disabled", !m_modeToggle->isEnabled());
+                const auto depth = m_backHist.size();
+                toggleLibraryMode();
+                expect("toggle-no-op", m_localMode && m_backHist.size() == depth);
+            }
+            if (mode == QLatin1String("empty")) {
+                expect("no-rows", m_sourceBox->count() == 0);
+            } else {
+                if (mode == QLatin1String("unselected")) {
+                    const QString id = m_sourceBox->itemData(m_sourceBox->count() - 1).toString();
+                    cfg->applySnapshot({{QStringLiteral("libraryMode"), QStringLiteral("source")}});
+                    expect("wait-for-valid-source", m_localMode && !m_modeToggle->isEnabled());
+                    cfg->applySnapshot({{QStringLiteral("musicSourceId"), id}});
+                }
+                const QString id = cfg->musicSourceId();
+                expect("restored-source", catalog->isEnabled(id)
+                       && catalog->currentSourceId() == id && m_sourceBox->currentData().toString() == id
+                       && MusicApiService::instance()->songSource() > 0);
+                expect("restored-source-nav", !m_localMode && m_modeToggle->isEnabled()
+                       && m_navList->count() > 0 && m_pages->currentWidget() == m_home);
+                expect("plain-home-title", m_breadcrumb->text() == QStringLiteral("首页"));
+            }
+            QApplication::exit(passed ? 0 : 1);
+        });
+        poll->start(100);
+        return;
+    }
+
     if (mode == QLatin1String("switch")) {
         // ── 本地模式选源端到端（音乐源选择器③）──
         QTimer::singleShot(3200, this, [this, check, dir, windowGrab] {
@@ -672,7 +730,7 @@ void ShellWindow::runTb21Driver()
                 }
                 check("sw-catalog-ready", true,
                       QStringLiteral("rows=%1").arg(m_sourceBox->count()));
-                // A 进入本地模式（fresh rig home 默认 source 模式）
+                // A 上次处于源模式时先切回本地。
                 if (!m_localMode)
                     toggleLibraryMode();
                 QTimer::singleShot(600, this, [this, check, dir, windowGrab] {
@@ -719,15 +777,8 @@ void ShellWindow::runTb21Driver()
                               QStringLiteral("page=%1 homeIdx=%2")
                                   .arg(QString::number(m_pages->currentIndex()),
                                        QString::number(homeIdx)));
-                        // 「源已切换」是面包屑瞬态 toast：本地容器扫描/统计
-                        // 异步事件（scanningChanged/statsChanged→updateBreadcrumb）
-                        // 会随时盖回页级面包屑「首页」——收货态二者皆可（改前
-                        // 本地态是「本地库 · 首页」带前缀，仍可区分）
                         const QString bcA = m_breadcrumb->text();
-                        check("swA-breadcrumb-switched",
-                              bcA.contains(QStringLiteral("源已切换"))
-                                  || bcA == QStringLiteral("首页"),
-                              bcA);
+                        check("swA-breadcrumb-switched", bcA == QStringLiteral("首页"), bcA);
                         check("swA-account-visible", m_accountRow->isVisible());
                         check("swA-combo-selects",
                               m_sourceBox->currentData().toString() == idA,
@@ -745,7 +796,7 @@ void ShellWindow::runTb21Driver()
                                            QString::number(localIdx)));
                             check("swA-back-combo-enabled", m_sourceBox->isEnabled());
                             // D 第二轮：换一个源再走一遍（无第二源则同源重放——
-                            // 目录写链 applySource 会早退同 id，只验模式链）
+                            // 同一 ID 不触发目录变更，只验模式链）
                             QString idB = idA;
                             const QVariantList sources =
                                 SourceCatalog::instance()->sources();
@@ -782,10 +833,7 @@ void ShellWindow::runTb21Driver()
                                                        ->currentSourceId(),
                                                    idB));
                                     const QString bcB = m_breadcrumb->text();
-                                    check("swB-breadcrumb-switched",
-                                          bcB.contains(QStringLiteral("源已切换"))
-                                              || bcB == QStringLiteral("首页"),
-                                          bcB);
+                                    check("swB-breadcrumb-switched", bcB == QStringLiteral("首页"), bcB);
                                 } else {
                                     // 同源重放：目录写早退，只验模式/页面链
                                     check("swB-sameid-mode-chain",

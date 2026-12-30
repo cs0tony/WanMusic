@@ -191,7 +191,7 @@ private slots:
     void platformLike();
     void catalogEvents();
     void catalogTimeout();
-    void catalogFallback();
+    void catalogRequiresSelection();
     void transportRequestFrame();
     void signInFlow();
     void webSignInAsk();
@@ -1042,16 +1042,47 @@ void TestUiApi::catalogTimeout()
     QTRY_VERIFY_WITH_TIMEOUT(timedOut, 2000);
 }
 
-void TestUiApi::catalogFallback()
+void TestUiApi::catalogRequiresSelection()
 {
     TestCatalog catalog;
-    catalog.setCurrentSourceId(QStringLiteral("gone"));
-    catalog.refresh();
-    bool switched = false;
-    connect(&catalog, &SourceCatalog::currentSourceIdChanged, this, [&] { switched = true; });
-    catalog.finishRpc(catalog.lastCall(), true, cannedCatalog(), QString(), QString());
-    QVERIFY(switched);
-    QCOMPARE(catalog.currentSourceId(), SourceFixture::id); // 回退到第一个启用源
+    const auto load = [&catalog](const QVariantMap &snapshot) {
+        catalog.refresh();
+        catalog.finishRpc(catalog.lastCall(), true, snapshot, QString(), QString());
+    };
+    QSignalSpy changed(&catalog, &SourceCatalog::currentSourceIdChanged);
+    QVERIFY(!catalog.ready());
+    load({});
+    QVERIFY(!catalog.ready());
+    load({{QStringLiteral("sources"), QVariantList{}}});
+    QVERIFY(catalog.ready());
+    load(cannedCatalog());
+    QCOMPARE(catalog.sourceIds().size(), 1);
+    QVERIFY(catalog.currentSourceId().isEmpty());
+    QCOMPARE(changed.count(), 0);
+
+    // 刷新目录保留有效选择。回包缺少目录，不能清空选择。
+    catalog.setCurrentSourceId(SourceFixture::id);
+    load(cannedCatalog());
+    load({});
+    QCOMPARE(catalog.currentSourceId(), SourceFixture::id);
+    QCOMPARE(changed.count(), 1);
+
+    // 停用当前源、卸载当前源都不应回退到列表第一项。
+    QVariantList rows = cannedCatalog().value(QStringLiteral("sources")).toList();
+    QVariantMap first = rows.first().toMap();
+    first.insert(QStringLiteral("enabled"), false);
+    rows[0] = first;
+    QVariantMap other = rows.last().toMap();
+    other.insert(QStringLiteral("enabled"), true);
+    rows[1] = other;
+    load({{QStringLiteral("sources"), rows}});
+    QVERIFY(catalog.currentSourceId().isEmpty());
+    QCOMPARE(changed.count(), 2);
+    catalog.setCurrentSourceId(other.value(QStringLiteral("id")).toString());
+    load({{QStringLiteral("sources"), QVariantList{}}});
+    load(cannedCatalog());
+    QVERIFY(catalog.currentSourceId().isEmpty());
+    QCOMPARE(changed.count(), 4);
 }
 
 void TestUiApi::transportRequestFrame()
