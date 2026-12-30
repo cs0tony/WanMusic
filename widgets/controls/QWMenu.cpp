@@ -12,20 +12,22 @@
 #include <QVBoxLayout>
 
 namespace {
-// 单行菜单与闭合选择器等高，选中及悬停背景与边框间保留 6px。
-constexpr int kMenuPadding = 6;
+// 自绘弹层从外沿起算，4px 已包含描边。
+constexpr int kDropDownInset = 4;
+constexpr int kDropDownRadius = 10 - kDropDownInset;
 constexpr int kRowSpacing = 0;
 constexpr int kRowHeight = 30;
-constexpr qreal kMenuPillRadius = 8.0;
 } // namespace
 
-QWMenu::QWMenu(QWidget *parent)
+QWMenu::QWMenu(QWidget *parent, Variant variant)
     : QWidget(parent)
+    , m_variant(variant)
 {
     setAutoFillBackground(false);
     setFocusPolicy(Qt::StrongFocus);   // Grabbing 弹层内接键盘导航
     auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(kMenuPadding, kMenuPadding, kMenuPadding, kMenuPadding);
+    const int inset = m_variant == Variant::DropDown ? kDropDownInset : 6;
+    layout->setContentsMargins(inset, inset, inset, inset);
     layout->setSpacing(kRowSpacing);
     connect(QWTheme::instance(), &QWTheme::changed, this, QOverload<>::of(&QWidget::update));
 }
@@ -39,7 +41,7 @@ QWListItem *QWMenu::addItem(const QString &title, const QString &subtitle)
     } else {
         row->setFixedHeight(kRowHeight);
     }
-    row->setPillShape(kMenuPillRadius);
+    row->setPillShape(m_variant == Variant::DropDown ? kDropDownRadius : 8);
     layout()->addWidget(row);
     const int idx = m_rows.size();
     m_rows.append(row);

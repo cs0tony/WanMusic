@@ -670,7 +670,7 @@ void SongListView::openRowMenu(const QModelIndex &idx, const QPoint &globalPos)
         lazyQueryHeart(trackId);
 
     // 视口的直接子控件继承滚动区的透明底，菜单应与列表同属页面层。
-    QMenu menu(this);
+    QWContextMenu menu(this);
     QWMenuUtil::styleTrackMenu(&menu);
     menu.addAction(QStringLiteral("播放"), this, [this, row] {
         SourceDownloads::remember(row.value("source").toInt(), row);

@@ -210,7 +210,7 @@ void List::menu(const QModelIndex &index, const QPoint &point)
 {
     if (!index.isValid())
         return;
-    auto *popup = new QMenu(this);
+    auto *popup = new QWContextMenu(this);
     connect(popup, &QMenu::aboutToHide, popup, &QObject::deleteLater);
     for (const auto action : m_reader(index).menu) {
         if (action == NoAction)

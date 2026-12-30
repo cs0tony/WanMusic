@@ -151,6 +151,18 @@ private:
 
 // ------------------------------------------------------------- QWMenuUtil
 
+// 使用独立的样式选择器，让账号菜单、安装菜单等普通 QMenu 保持原样。
+class QWContextMenu final : public QMenu
+{
+    Q_OBJECT
+public:
+    explicit QWContextMenu(QWidget *parent) : QMenu(parent)
+    {
+        setWindowFlag(Qt::FramelessWindowHint);
+        setAttribute(Qt::WA_TranslucentBackground);
+    }
+};
+
 namespace QWMenuUtil
 {
 void styleTrackMenu(QMenu *menu);

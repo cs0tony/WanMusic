@@ -35,6 +35,15 @@ static void checkSongMenu(ShellWindow *shell, const QString &dir)
             const auto dpr = image.devicePixelRatio();
             check("shot", image.save(dir + (dark ? "/dark.png" : "/light.png")));
             check("actions", menu->actions().size() >= 7 && play->text() == "播放" && !play->icon().isNull());
+            const QRect last = menu->actionGeometry(menu->actions().last());
+            check("frame-inset", action.topLeft() == QPoint(4, 4)
+                  && last.bottomRight() == menu->rect().bottomRight() - QPoint(4, 4));
+            check("rounded-corner", image.pixelColor(0, 0).alpha() == 0);
+            // Qt 样式表先绘制菜单背景，再在其上合成半透明边线。
+            const auto edge = image.pixelColor(0, image.height() / 2);
+            const qreal edgeOnBg = edge.green() * edge.alphaF() + bg.green() * (1 - edge.alphaF());
+            const qreal expected = dark ? bg.green() * 0.90 + 255 * 0.10 : bg.green() * 0.92;
+            check("menu-border", qAbs(edgeOnBg - expected) <= 3);
             const QColor sample = image.pixelColor(qRound((action.right() - 6) * dpr),
                                                    qRound(action.center().y() * dpr));
             check("background", sample.rgba() == bg.rgba() && sample.alpha() == 255);
@@ -51,6 +60,13 @@ static void checkSongMenu(ShellWindow *shell, const QString &dir)
                   && ink.width() >= 12 * dpr);
             check("inset", ink.left() / dpr - action.left() >= 7
                   && ink.top() / dpr - action.top() >= 5 && action.height() <= 36);
+            menu->setActiveAction(play);
+            const auto selected = menu->grab().toImage();
+            selected.save(dir + (dark ? "/dark-selected.png" : "/light-selected.png"));
+            const int x = qRound(action.left() * dpr);
+            const int y = qRound(action.top() * dpr);
+            check("rounded-item", selected.pixelColor(x, y) == bg
+                  && selected.pixelColor(x + qRound(7 * dpr), y + qRound(dpr)) != bg);
             QAction *favorite = nullptr;
             for (auto *a : menu->actions())
                 if (a->text() == "收藏到收藏夹")

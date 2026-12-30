@@ -572,7 +572,19 @@ void QWPopup::paintShadowAndBubble(QPainter *p, const QWTheme *theme, const QRec
     // 非叠涂 1px 高斯环带。内圈挖去气泡本体，填满平移带，防止描边和
     // 阴影之间露出透明缝隙。四边留白覆盖整个衰减区。
     if (m_shadow && m_shadowBlur > 0) {
-        const QRectF sh = bubble.translated(m_shadowOffset);
+        // 下拉菜单与描边对齐到同一物理像素网格，避免分数缩放时相邻环带叠色。
+        const qreal scale = m_menuFrame ? p->device()->devicePixelRatioF() : 1.0;
+        const auto snap = [scale](qreal v) { return qRound(v * scale) / scale; };
+        QRectF sh = bubble.translated(m_shadowOffset);
+        if (m_menuFrame) {
+            sh = QRectF(QPointF(snap(sh.left()), snap(sh.top())),
+                        QPointF(snap(sh.right()), snap(sh.bottom())));
+        }
+        const auto addRing = [&](QPainterPath &path, int distance) {
+            const qreal pad = snap(distance);
+            path.addRoundedRect(sh.adjusted(-pad, -pad, pad, pad),
+                                kBubbleRadius + pad, kBubbleRadius + pad);
+        };
         const int extent = shadowExtent(m_shadowBlur);
         const double sigma = qMax(1.0, m_shadowBlur * 0.5);
         const double tailStart = extent * kShadowTailStart;
@@ -588,20 +600,23 @@ void QWPopup::paintShadowAndBubble(QPainter *p, const QWTheme *theme, const QRec
             if (alpha <= 0)
                 continue;
             QPainterPath outer, inner, band;
-            outer.addRoundedRect(d == 0 ? sh : sh.adjusted(-d, -d, d, d),
-                                 kBubbleRadius + d, kBubbleRadius + d);
+            addRing(outer, d);
             if (d == 0) {
                 inner.addRoundedRect(bubble, kBubbleRadius, kBubbleRadius);
             } else {
-                inner.addRoundedRect(sh.adjusted(-(d - 1), -(d - 1), d - 1, d - 1),
-                                     kBubbleRadius + d - 1, kBubbleRadius + d - 1);
+                addRing(inner, d - 1);
             }
             band = outer.subtracted(inner);
             p->fillPath(band, QColor(kShadowR, kShadowG, kShadowB, alpha));
         }
     }
 
+    // 透明菜单窗的描边覆盖后方阴影，避免顶部因投影偏移而加深。
+    p->save();
+    if (m_menuFrame)
+        p->setCompositionMode(QPainter::CompositionMode_Source);
+    const auto border = m_menuFrame ? QWTheme::Role::MenuBorder : QWTheme::Role::BubbleBorder;
     QWTheme::drawRoundedFrame(p, bubble, kBubbleRadius,
-                              theme->color(QWTheme::Role::BubbleBg),
-                              theme->color(QWTheme::Role::BubbleBorder), 1.0);
+                              theme->color(QWTheme::Role::BubbleBg), theme->color(border), 1.0);
+    p->restore();
 }

@@ -566,7 +566,7 @@ void MusicInfoDialog::buildCommentsTab()
                 if (!idx.isValid() || !idx.data(CommentModel::MineRole).toBool()
                     || !exports("deleteComment"))
                     return;
-                QMenu menu(m_commentView);
+                QWContextMenu menu(m_commentView);
                 // 菜单图标走 glyphIcon 位图（QMenu 文本系统字体，PUA 混排会乱字）
                 menu.addAction(QStringLiteral("删除这条评论"), this,
                                [this, item = QPersistentModelIndex(idx)] { deleteComment(item.row()); })

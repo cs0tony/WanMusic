@@ -13,7 +13,8 @@ class QWMenu : public QWidget
 {
     Q_OBJECT
 public:
-    explicit QWMenu(QWidget *parent = nullptr);
+    enum class Variant { Default, DropDown };
+    explicit QWMenu(QWidget *parent = nullptr, Variant variant = Variant::Default);
 
     // 追加条目（返回行可继续注入副文本/图标/尾注/操作钮；所有权归菜单）
     QWListItem *addItem(const QString &title, const QString &subtitle = QString());
@@ -39,6 +40,7 @@ protected:
     void keyPressEvent(QKeyEvent *event) override;
 
 private:
+    const Variant m_variant;
     QList<QWListItem *> m_rows;
     int m_current = -1;
     int m_minWidth = 0;

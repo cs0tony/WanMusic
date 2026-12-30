@@ -652,7 +652,7 @@ void PlayBarWidget::metaContextMenu(const QPoint &globalPos)
     const auto *store = LocalFavoritesStore::instance();
     const bool saved = source < 0 ? store->isLocalFavorite(hash)
                                   : store->isFavorite(MediaIdentity::providerId(source), hash);
-    QMenu menu(this);
+    QWContextMenu menu(this);
     QWMenuUtil::styleTrackMenu(&menu);
     auto item = [&](const QString &icon, const QString &label) {
         return menu.addAction(QWMenuUtil::trackIcon(icon), label);

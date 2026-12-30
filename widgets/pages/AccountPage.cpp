@@ -331,7 +331,7 @@ QWidget *AccountPage::makePlaylistTab(QWidget *parent)
         const QVariantMap pl = m_plModel->get(row);
         const QString id = pl.value(QStringLiteral("hash")).toString();
         const QString name = pl.value(QStringLiteral("title")).toString();
-        QMenu menu(m_plList);
+        QWContextMenu menu(m_plList);
         // 菜单图标走 glyphIcon 位图（QMenu 文本系统字体，PUA 混排会乱字）
         menu.addAction(QStringLiteral("打开"), this, [this, row] {
                            const QVariantMap p = m_plModel->get(row);

@@ -87,7 +87,25 @@ void ShellWindow::runDd13Driver()
             check(tag + "-image", false, QStringLiteral("load fail"));
             return;
         }
-        // 气泡 bbox：alpha≥250 连续域（含描边；角部透明）。手动 min/max——
+        // 检查菜单描边。下拉列表的四边应等深，桌面部件沿用气泡描边。
+        const auto *frame = qobject_cast<QWPopup *>(popup);
+        if (frame && qobject_cast<QWMenu *>(frame->content())) {
+            const bool combo = qobject_cast<QWComboBox *>(frame->parentWidget()) != nullptr;
+            const bool dark = QWTheme::isDark();
+            const int alpha = int(255 * (combo ? (dark ? 0.10 : 0.08) : 0.14));
+            const int margin = qRound(frame->contentMargin() * img.devicePixelRatio());
+            const auto pixel = img.pixelColor(margin, img.height() / 2);
+            check(tag + "-border", pixel.alpha() == alpha
+                      && pixel.rgb() == (dark ? qRgb(255, 255, 255) : qRgb(0, 0, 0)),
+                  pixel.name(QColor::HexArgb));
+            if (combo) {
+                check(tag + "-uniform-border",
+                      pixel == img.pixelColor(img.width() - margin - 1, img.height() / 2)
+                      && pixel == img.pixelColor(img.width() / 2, margin)
+                      && pixel == img.pixelColor(img.width() / 2, img.height() - margin - 1));
+            }
+        }
+        // 气泡 bbox：alpha≥250 连续域（角部透明）。手动 min/max——
         // QRect 初值 (W,H,-1,-1) 的幻影 right/bottom 会被 united 的 max
         // 永久带进累积（下拉菜单实测：bbox 被撑到 180x170，下/右 extent 恒 0）
         int bMinX = img.width(), bMinY = img.height(), bMaxX = -1, bMaxY = -1;
@@ -184,23 +202,23 @@ void ShellWindow::runDd13Driver()
         const QRect ag(combo->mapToGlobal(QPoint(0, 0)), combo->size());
         check("geom-bubble-width=anchor", bubble.width() == ag.width(),
               QStringLiteral("bubble=%1 anchor=%2").arg(bubble.width()).arg(ag.width()));
-        check("geom-bubble-h=rows*30+12", bubble.height() == expectRows * 30 + 12,
-              QStringLiteral("h=%1 expect=%2").arg(bubble.height()).arg(expectRows * 30 + 12));
+        check("geom-bubble-h=rows*30+8", bubble.height() == expectRows * 30 + 8,
+              QStringLiteral("h=%1 expect=%2").arg(bubble.height()).arg(expectRows * 30 + 8));
         check("geom-gap6-below", qAbs(bubble.top() - (ag.bottom() + 1 + 6)) <= 1,
               QStringLiteral("bubbleTop=%1 anchorBottom+7=%2")
                   .arg(bubble.top()).arg(ag.bottom() + 7));
-        // 行几何（弹层窗坐标）：外距 6、行高 30、行内水平边距 9
+        // 行几何（弹层窗坐标）：外距 4、行高 30、行内水平边距 9
         const QList<QWListItem *> rows = popup->findChildren<QWListItem *>();
         int okRows = 0, idx = 0;
         for (QWListItem *row : rows) {
             if (!row->isVisible())
                 continue;
             const QPoint rp = row->mapTo(popup, QPoint(0, 0));
-            const bool ok = rp.x() == m + 6 && rp.y() == m + 6 + idx * 30
+            const bool ok = rp.x() == m + 4 && rp.y() == m + 4 + idx * 30
                             && row->height() == 30
-                            && row->width() == bubble.width() - 12
+                            && row->width() == bubble.width() - 8
                             && row->lastTitleRect() == row->rect().adjusted(9, 0, -9, 0)
-                            && row->pillShape() == 8;
+                            && row->pillShape() == 6;
             if (ok)
                 ++okRows;
             else
@@ -210,7 +228,7 @@ void ShellWindow::runDd13Driver()
                           .arg(row->height()).arg(m));
             ++idx;
         }
-        check("geom-rows-30pad6", okRows == expectRows && idx == expectRows,
+        check("geom-rows-30pad4", okRows == expectRows && idx == expectRows,
               QStringLiteral("ok=%1 expect=%2").arg(okRows).arg(expectRows));
     };
 
@@ -677,6 +695,10 @@ void ShellWindow::runDd13Driver()
                     QApplication::processEvents();
                     auto *menu = m_playBar->desktopPopupProbe();
                     shotPopup(menu, QStringLiteral("consumer-menu-%1").arg(th));
+                    const auto *content = m_playBar->desktopMenuProbe();
+                    check(QStringLiteral("desktop-menu-geometry-%1").arg(th),
+                          content && content->layout()->contentsMargins() == QMargins(6, 6, 6, 6)
+                          && content->item(0) && content->item(0)->pillShape() == 8);
                     if (menu)
                         menu->close();
                 } else {

@@ -23,7 +23,7 @@ Rectangle {
     property int choice: 0
     property color textColor: Theme.textColor
     property string iconFontFamily: Fonts.icon    // 图标字体
-    property int cardRadius: radius
+    property int cardRadius: 10
     signal transformed(int choiced)
     clip: false
     Rectangle {
@@ -81,8 +81,8 @@ Rectangle {
         y: root.height + 6
         z: 10
         width: root.width
-        height: root.model.length * 36 + 6
-        padding: 3
+        height: root.model.length * 36 + 2 * padding
+        padding: 4
         margins: 0
         enter: Transition {
             NumberAnimation { property: "opacity"; duration: 240; from: 0.0; to: 1.0; easing.type: Easing.OutExpo }
@@ -98,6 +98,8 @@ Rectangle {
             id: menuCard
             color: Theme.primaryColor
             radius: root.cardRadius
+            border.width: 1
+            border.color: Options.darkis ? Qt.rgba(1, 1, 1, 0.10) : Qt.rgba(0, 0, 0, 0.08)
             RectangularShadow {
                 anchors.fill: parent
                 z: -1
@@ -120,7 +122,7 @@ Rectangle {
                     width: dropList.width
                     height: 36
                     color: root.choice === dropDele.index ? Theme.themeColor : "transparent"
-                    radius: root.cardRadius - 2
+                    radius: Math.max(0, root.cardRadius - popmenu.padding)
                     required property string modelData
                     required property int index
                     Text {
@@ -135,7 +137,7 @@ Rectangle {
                         id: hover
                         color: Theme.hoverColor
                         anchors.fill: parent
-                        radius: root.cardRadius
+                        radius: dropDele.radius
                         opacity: delArea.hovered ? 1 : 0
                         visible: opacity > 0
                         Behavior on opacity { NumberAnimation { duration: 80 } }

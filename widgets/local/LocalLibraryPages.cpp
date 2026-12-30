@@ -1286,7 +1286,7 @@ void LocalLibraryContainer::openSongFolder(const QString &path)
 void LocalLibraryContainer::showRowMenu(const QVariantMap &row, const QString &context,
                                         const QPoint &globalPos)
 {
-    QMenu menu(this);
+    QWContextMenu menu(this);
     QAction *actions[7] = { nullptr, nullptr, nullptr, nullptr, nullptr,
                             nullptr, nullptr };
     actions[0] = menu.addAction(QStringLiteral("立即播放"));

@@ -433,7 +433,7 @@ void FavoritesPage::rebuildChips()
                         folder.value(QStringLiteral("id")).toString();
                     const QString folderName =
                         folder.value(QStringLiteral("name")).toString();
-                    QMenu menu(this);
+                    QWContextMenu menu(this);
                     QAction *rename = menu.addAction(QStringLiteral("重命名"));
                     QAction *del = menu.addAction(QStringLiteral("删除收藏夹"));
                     QAction *picked = menu.exec(globalPos);
@@ -492,7 +492,7 @@ void FavoritesPage::rebuildRows()
                 [this, row] { removeRow(row); });
         connect(w, &SwipeRowWidget::contextRequested, this,
                 [this, row](const QVariantMap &r, const QPoint &gp) {
-                    QMenu menu(this);
+                    QWContextMenu menu(this);
                     QAction *play = menu.addAction(QStringLiteral("立即播放"));
                     QAction *next = menu.addAction(QStringLiteral("下一首播放"));
                     QAction *enqueue = menu.addAction(QStringLiteral("加入播放列表"));

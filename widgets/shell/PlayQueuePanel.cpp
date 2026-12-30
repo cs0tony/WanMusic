@@ -965,7 +965,7 @@ void PlayQueuePanel::bindTrack(QWListItem *row, int index, const QueueTrack &tra
     connect(row, &QWidget::customContextMenuRequested, this, [this, row, index, preview, track](QPoint pos) {
         if (m_batch)
             return;
-        QMenu menu(this);
+        QWContextMenu menu(this);
         QWMenuUtil::styleTrackMenu(&menu);
         auto item = [&](const QString &icon, const QString &label) {
             return menu.addAction(QWMenuUtil::trackIcon(icon), label);

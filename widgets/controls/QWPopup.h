@@ -39,6 +39,7 @@ public:
     void setPreferredEdge(Edge edge) { m_edge = edge; }
     void setAnchorAlign(Qt::Alignment align) { m_align = align; }
     void setAnchorGap(int px) { m_gap = px; }
+    void setMenuFrame(bool enabled) { m_menuFrame = enabled; update(); }
     void setShadowEnabled(bool on) { m_shadow = on; update(); }
 
     void setMovePolicy(MovePolicy policy) { m_movePolicy = policy; }
@@ -112,6 +113,7 @@ private:
     Edge m_edge = Edge::Below;
     Qt::Alignment m_align = Qt::AlignLeft;
     int m_gap = 8;
+    bool m_menuFrame = false;
     bool m_shadow = true;
     bool m_watchersInstalled = false;   // 宿主 hide/destroy 监听只装一次
     MovePolicy m_movePolicy = MovePolicy::Follow;

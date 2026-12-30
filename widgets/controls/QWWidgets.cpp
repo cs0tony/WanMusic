@@ -456,7 +456,8 @@ QWComboBox::QWComboBox(QWidget *parent)
 
     // Qt::Popup 仍为独立抓取窗口，组合框负责释放弹窗及菜单子树。
     m_popup = new QWPopup(QWPopup::ActivateMode::Grabbing, this);
-    m_menu = new QWMenu;
+    m_popup->setMenuFrame(true);
+    m_menu = new QWMenu(m_popup, QWMenu::Variant::DropDown);
     m_popup->setContent(m_menu);
     // 为锚点和菜单保留间距。
     m_popup->setAnchorGap(6);

@@ -34,6 +34,7 @@ public:
         BubbleBg,     // 气泡/浮窗底（音量浮窗、Tooltip、进度气泡）
         BubbleBorder, // 气泡描边
         BubbleInk,    // 气泡文字
+        MenuBorder,   // 右键菜单和选择器下拉列表的描边
         ScrollBar,    // 滚动条常态
         ScrollBarHover,// 滚动条悬停
         LyricBarOverlay, // 歌词页播放条背景
