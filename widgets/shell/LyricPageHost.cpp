@@ -2,9 +2,8 @@
 
 #include "LyricPageHost.h"
 
-#include <QLabel>
+#include <QQmlEngine>
 #include <QQuickWidget>
-#include <QStackedWidget>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -23,25 +22,17 @@ LyricPageHost::LyricPageHost(QWidget *parent)
 {
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
-    m_stack = new QStackedWidget(this);
-    layout->addWidget(m_stack);
-
-    m_placeholder = new QLabel(QStringLiteral("歌词已关闭 — QQuickWidget 将在 60 秒后销毁释放"), m_stack);
-    m_placeholder->setAlignment(Qt::AlignCenter);
-    m_stack->addWidget(m_placeholder);
-    // 占位页只作停靠页：关闭动画期间场景已卸载，若它上屏会把内部释放
-    // 叙述闪现给用户。永远保持隐藏，栈内它缺席时宿主显示自身底色。
-    m_placeholder->hide();
 
     m_destroyTimer = new QTimer(this);
     m_destroyTimer->setSingleShot(true);
     m_destroyTimer->setInterval(kDestroyDelayMs);
     connect(m_destroyTimer, &QTimer::timeout, this, &LyricPageHost::destroyNow);
 
-    // 占位文案的倒计时每秒刷新（仅 UI 观感，不影响销毁节奏）
-    m_statusTicker = new QTimer(this);
-    m_statusTicker->setInterval(1000);
-    connect(m_statusTicker, &QTimer::timeout, this, [this] { updateStatus(); });
+#ifdef Q_OS_WIN
+    // 在顶层原生窗口创建前让 Qt 确定合成方式，避免首次打开时重建 HWND。
+    // 此时不访问 engine()，也不加载歌词或封面。
+    createLyricView();
+#endif
 }
 
 int LyricPageHost::secondsUntilDestroy() const
@@ -66,23 +57,20 @@ void LyricPageHost::setStyleOpen(bool open)
     }
 }
 
-void LyricPageHost::openLyrics()
+void LyricPageHost::openLyrics(const QVariantMap &initialProperties)
 {
     m_open = true;
     m_destroyTimer->stop();
-    m_statusTicker->stop();
-    if (m_view.isNull()) {
-        createLyricView();   // 已销毁 → 整体重建（首帧慢可接受，终态约定）
-    } else if (m_stack->indexOf(m_view) < 0) {
-        m_stack->addWidget(m_view);   // 挂起销毁期内重开 → 原样重新附着
-    }
-    // 关闭时内容已卸载（closeLyrics 清了 source）→ 重开重新装载
-    if (m_view && m_view->source().isEmpty())
+    if (!m_view)
+        createLyricView();
+    if (m_view->source().isEmpty()) {
+        m_view->engine()->addImportPath(QStringLiteral("qrc:/"));
+        m_view->setInitialProperties(initialProperties);
         m_view->setSource(QUrl(QLatin1String(kLyricShellQml)));
-    m_stack->setCurrentWidget(m_view);
-    if (auto *root = stageRootItem())
-        connect(root, SIGNAL(styleActiveChanged()), this, SIGNAL(styleActiveChanged()), Qt::UniqueConnection);
-    updateStatus();
+        if (auto *root = stageRootItem())
+            connect(root, SIGNAL(styleActiveChanged()), this, SIGNAL(styleActiveChanged()));
+    }
+    m_view->show();
 }
 
 void LyricPageHost::closeLyrics()
@@ -93,32 +81,21 @@ void LyricPageHost::closeLyrics()
     if (m_view) {
         if (styleActive())
             QMetaObject::invokeMethod(stageRootItem(), "releaseStyle");
-        // removeWidget 隐藏页面并保留父对象。等待销毁时不能让它变成独立顶层窗。
-        m_stack->removeWidget(m_view);
-        // 立即卸载场景，避免引擎延迟销毁期间占用位图和渲染目标。
+        m_view->hide();
+        m_view->setSource(QUrl());
         if (auto *w = m_view->quickWindow())
             w->releaseResources();
-        m_view->setSource(QUrl());
-        m_destroyTimer->start();         // 60 秒后 delete QQuickWidget+引擎
-        m_statusTicker->start();
+        m_destroyTimer->start();
     }
-    m_stack->setCurrentWidget(m_placeholder);   // 停靠（占位页隐藏，不进入画面）
-    updateStatus();
 }
 
 void LyricPageHost::createLyricView()
 {
-    // QQuickWidget 自建 QQmlEngine，deleteLater 时一并析构（终态约定的
-    // "delete QQuickWidget+引擎"）。C++ 单例（Playback/MusicApi/Style/Config）
-    // 是进程级 s_instance，create() 返回既有实例，两引擎共享同一份数据。
-    auto *view = new QQuickWidget(m_stack);
-    view->setResizeMode(QQuickWidget::SizeRootObjectToView);
-    view->setClearColor(QColor(0x10, 0x10, 0x12));
-    // 模块类型已在进程入口注册，引擎还需要资源导入路径才能加载 WanMusic 1.0。
-    view->engine()->addImportPath(QStringLiteral("qrc:/"));
-    view->setSource(QUrl(QLatin1String(kLyricShellQml)));
-    m_view = view;
-    m_stack->addWidget(view);
+    m_view = new QQuickWidget(this);
+    m_view->hide();
+    m_view->setResizeMode(QQuickWidget::SizeRootObjectToView);
+    m_view->setClearColor(QColor(0x18, 0x18, 0x1b));
+    layout()->addWidget(m_view);
 }
 
 void LyricPageHost::destroyLyricNow()
@@ -141,7 +118,6 @@ void LyricPageHost::destroyNow()
     if (m_view.isNull())
         return;
     m_destroyTimer->stop();
-    m_statusTicker->stop();
     QQuickWidget *view = m_view.data();
     m_view.clear();
     // 记录销毁时机以便检查引擎生命周期。
@@ -157,13 +133,4 @@ void LyricPageHost::destroyNow()
         malloc_zone_pressure_relief(malloc_default_zone(), 0);
     });
 #endif
-    updateStatus();
-}
-
-void LyricPageHost::updateStatus()
-{
-    m_placeholder->setText(m_destroyTimer->isActive()
-        ? QStringLiteral("歌词已关闭 — QQuickWidget 将在 %1 秒后销毁释放").arg(secondsUntilDestroy())
-        : QStringLiteral("歌词已关闭 — 资源已释放（重开将重建）"));
-    emit stateChanged();
 }

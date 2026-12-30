@@ -90,6 +90,11 @@ void ShellWindow::runLyric3Driver()
     if (mode == QLatin1String("geometry")) {
         // ── 终态几何断言（开 → 断言 → 关 → 断言回位）──
         QTimer::singleShot(3200, this, [=] {
+#ifdef Q_OS_WIN
+            const WId before = internalWinId();
+            check("empty-quick-widget", m_lyricHost->viewAlive()
+                  && m_lyricHost->lyricSource().isEmpty() && !m_lyricHost->stageRootItem());
+#endif
             openLyricPage();
             dumpOverlay(QStringLiteral("t0-open-issued"));
             QTimer::singleShot(200, this, [=] {
@@ -99,6 +104,9 @@ void ShellWindow::runLyric3Driver()
             });
             QTimer::singleShot(1000, this, [=] {
                 dumpOverlay(QStringLiteral("t1-open-settled"));
+#ifdef Q_OS_WIN
+                check("first-open-keeps-native-window", before && internalWinId() == before);
+#endif
                 check("overlay-open-settled", m_lyricOverlay->isOpen());
                 check("overlay-covers-central",
                       m_lyricOverlay->geometry() == centralWidget()->geometry());

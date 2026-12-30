@@ -55,8 +55,7 @@ private slots:
     void onImageDownloaded(QNetworkReply *reply);
 
 private:
-    // 按 cacheKey 派发后台取色，命中缓存直接复用
-    void runTask(const QString &cacheKey, const std::function<ExtractionResult()> &task);
+    void runTask(std::function<ExtractionResult()> task);
     void startTask();
     void applyResult(const ExtractionResult &result);
     void setBusy(bool busy);
@@ -66,13 +65,12 @@ private:
 
     QUrl m_imageSource;
     QVector<QColor> m_dominantColors;
-    QNetworkAccessManager *m_networkManager;
+    QNetworkAccessManager *m_networkManager = nullptr;
     QPointer<QNetworkReply> m_pendingReply;
-    QCache<QString, ExtractionResult> m_cache;
+    QCache<size_t, ExtractionResult> m_cache{128};
     int m_generation = 0; // 代次：丢弃切歌后的过期结果
     bool m_busy = false;
     bool m_taskRunning = false;
-    QString m_pendingKey;
     std::function<ExtractionResult()> m_pendingTask;
 };
 

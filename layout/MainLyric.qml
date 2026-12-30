@@ -28,9 +28,9 @@ Item {
     property string title: ""
     property string artist: ""
     property string coverUrl: ""
-    property color mainColor: "#00ee66"
-    property color secondColor: "#00b1ee"
-    property color thirdColor: "#9d4edd"
+    property color mainColor: "#18181b"
+    property color secondColor: "#25252a"
+    property color thirdColor: "#343439"
     property int hideHeight: 0              // 宿主沉浸模式偏移
     property int lyricSize: 0               // 歌词大小设置
 
@@ -786,6 +786,7 @@ Item {
                 anchors.centerIn: parent
                 spacing: 7
                 Shape {
+                    preferredRendererType: Qt.platform.os === "windows" ? Shape.CurveRenderer : Shape.UnknownRenderer
                     width: 12
                     height: 14
                     anchors.verticalCenter: parent.verticalCenter

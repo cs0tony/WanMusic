@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "cpp/playback/Playback.h"
+#include "cpp/module/ColorExtractor.h"
+#include "shaders/MeshGradientItem.h"
+#include <QTemporaryDir>
 #include "widgets/AppSettings.h"
 #include "widgets/Config.h"
 #include "widgets/local/FavoritePickerDialog.h"
@@ -33,6 +36,48 @@ void runChrome121(ShellWindow *shell)
         QTimer::singleShot(ms, &loop, &QEventLoop::quit);
         loop.exec();
     };
+    // 用独立的临时封面验证重建、异步旧任务与缓存命中，不依赖外部服务。
+    {
+        QTemporaryDir dir;
+        const QString first = dir.filePath("first.png");
+        const QString second = dir.filePath("second.png");
+        QImage image(512, 512, QImage::Format_RGB32);
+        image.fill(Qt::red);
+        const bool red = dir.isValid() && image.save(first);
+        image.fill(Qt::blue);
+        if (!check("background-fixture", red && image.save(second)))
+            return;
+        const QUrl album = QUrl::fromLocalFile(first);
+        const QUrl other = QUrl::fromLocalFile(second);
+        ColorExtractor extractor;
+        extractor.setImageSource(album);
+        qint64 pixelsId = 0;
+        {
+            MeshGradientItem background;
+            background.setCoverUrl(album);
+            background.setAlgorithm(1);
+            for (int i = 0; i < 100 && (background.backgroundPixels().isNull()
+                                            || extractor.busy()); ++i)
+                wait(20);
+            const auto &result = background.backgroundPixels();
+            check("background-bounded", result.size() == QSize(32, 32)
+                  && result.sizeInBytes() == 4096);
+            pixelsId = result.cacheKey();
+        }
+        const auto colors = extractor.dominantColors();
+        extractor.setImageSource(other);
+        extractor.setImageSource(album);
+        MeshGradientItem reopened;
+        reopened.setAlgorithm(1);
+        reopened.setCoverUrl(other);
+        reopened.setCoverUrl(album);
+        check("background-sync-reuse", pixelsId && reopened.backgroundPixels().cacheKey() == pixelsId);
+        wait(200);
+        check("background-stale-result", reopened.backgroundPixels().cacheKey() == pixelsId
+              && !colors.isEmpty() && !extractor.busy() && extractor.dominantColors() == colors);
+        extractor.setImageSource({});
+        check("neutral-no-cover", extractor.dominantColors().value(0) == QColor(0x18, 0x18, 0x1b));
+    }
     auto *host = shell->findChild<LyricPageHost *>();
     auto *bar = shell->findChild<PlayBarWidget *>();
     auto *overlay = shell->findChild<LyricOverlayWidget *>();
@@ -52,11 +97,21 @@ void runChrome121(ShellWindow *shell)
         return !overlay->active() && !host->stageRootItem() && host->lyricSource().isEmpty()
             && host->secondsUntilDestroy() > 0 && bar->isVisible() && bar->window() == shell;
     };
+    check("stage-lazy", !host->stageRootItem() && host->lyricSource().isEmpty());
     check("stage-open", open());
     QPointer<QQuickWidget> page = host->findChild<QQuickWidget *>();
     if (!check("stage-in-window", page && page->window() == shell))
         return;
     page->installEventFilter(&probe);
+    QPointer<QObject> stage = host->stageRootItem();
+    shell->closeLyricPage();
+    check("stage-held-during-slide", stage && stage == host->stageRootItem()
+          && !host->secondsUntilDestroy() && page->isVisible());
+    wait(100);
+    shell->openLyricPage();
+    wait(650);
+    check("reversed-slide-reuses-stage", overlay->isOpen() && stage
+          && stage == host->stageRootItem() && !host->secondsUntilDestroy() && bar->isVisible());
     check("unload-owned", close() && page && page->window() == shell && !page->isVisible());
     check("reuse", open() && page && page == host->findChild<QQuickWidget *>()
           && !host->secondsUntilDestroy());

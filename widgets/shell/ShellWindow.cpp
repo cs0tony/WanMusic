@@ -150,7 +150,8 @@ ShellWindow::ShellWindow(QWidget *parent)
         rightLayout->addWidget(m_pages, 1);
         m_playBar = new PlayBarWidget(right);
         connect(m_playBar, &PlayBarWidget::toggleLyricsRequested, this, [this] {
-            if (m_lyricOverlay && m_lyricOverlay->active())
+            if (m_lyricOverlay && m_lyricOverlay->active()
+                && m_lyricOverlay->phase() != LyricOverlayWidget::Phase::Closing)
                 closeLyricPage();
             else
                 openLyricPage();
@@ -219,6 +220,7 @@ ShellWindow::ShellWindow(QWidget *parent)
                 m_windowAgent->setHitTestVisible(b, false);
     });
     connect(m_lyricOverlay, &LyricOverlayWidget::slideOutFinished, this, [this] {
+        m_lyricHost->closeLyrics();
         if (m_playBar->parentWidget() == m_lyricOverlay && m_mainRightLayout) {
             m_playBar->setParent(m_mainRightLayout->parentWidget());
             m_mainRightLayout->addWidget(m_playBar);
@@ -245,22 +247,17 @@ ShellWindow::ShellWindow(QWidget *parent)
     m_stageColorAnime->setDuration(320);
     m_stageColorAnime->setEasingCurve(QEasingCurve::OutCubic);
     Playback *pb = Playback::create(nullptr, nullptr);
-    connect(pb->player(), &AudioEngine::urlStrChanged, this, [this] {
-        m_colorExtractor->setImageSource(QUrl(
-            Playback::create(nullptr, nullptr)->player()->urlStr()));
-    });
+    const auto syncCoverColor = [this, player = pb->player()] {
+        m_colorExtractor->setImageSource(QUrl(player->urlStr()));
+    };
+    connect(pb->player(), &AudioEngine::urlStrChanged, this, syncCoverColor);
     connect(m_colorExtractor, &ColorExtractor::colorsExtracted, this,
             [this](const QVector<QColor> &colors) {
-        // 提取结果不足三色时使用默认色。
-        const QColor c1 = colors.size() > 0 ? colors.at(0)
-                                            : QColor(0x00, 0xb1, 0xee);
-        const QColor c2 = colors.size() > 1 ? colors.at(1)
-                                            : QColor(0x9d, 0x4e, 0xdd);
-        const QColor c3 = colors.size() > 2
-            ? colors.at(2)
-            : (colors.size() == 2 ? colors.at(0) : QColor(0x00, 0xea, 0x64));
-        animateStageColors(c1, c2, c3);
+        animateStageColors(colors.value(0, QColor(0x18, 0x18, 0x1b)),
+                           colors.value(1, QColor(0x25, 0x25, 0x2a)),
+                           colors.value(2, colors.value(0, QColor(0x34, 0x34, 0x39))));
     });
+    syncCoverColor();
     // 翻译入口跟随顶栏，仅可用性随译文更新
     connect(MusicApiService::instance(), &MusicApiService::lyricsTranslateChanged,
             this, [this] {
@@ -660,7 +657,8 @@ void ShellWindow::attachWindowChrome()
             return macTrafficLightsArea(lights, bar->height(), nativeBar.height());
         });
 #else
-    // 其他平台把自绘窗口系统钮注册给 QWK。
+    // 只有 QWK 已接管原生边框，才显示并注册自绘窗口按钮。
+    m_titleBar->setNativeFrame(false);
     if (auto *b = m_titleBar->minimizeButton())
         m_windowAgent->setSystemButton(QWK::WindowAgentBase::Minimize, b);
     if (auto *b = m_titleBar->maximizeButton())
@@ -870,7 +868,13 @@ void ShellWindow::openLyricPage()
     // 先加载歌词场景，再将播放条移入覆盖层并启动滑入动画。
     if (m_rootStack->currentWidget() == m_settings)
         closeSettingsView();
-    m_lyricHost->openLyrics();
+    // 在 QML 创建背景前注入当前封面的颜色，首帧也能使用正确的配色。
+    m_lyricHost->openLyrics({
+        {QStringLiteral("hostMainColor"), m_stageColor1},
+        {QStringLiteral("hostSecondColor"), m_stageColor2},
+        {QStringLiteral("hostThirdColor"), m_stageColor3},
+        {QStringLiteral("hostOpenTranslate"), m_lyricTranslateOpen}
+    });
     if (m_playBar->parentWidget() != m_lyricOverlay && m_mainRightLayout) {
         m_mainRightLayout->removeWidget(m_playBar);
         setPlayBarLyricOverlayMode(true);   // QSS 半透明 token 底（覆盖态）
@@ -887,8 +891,8 @@ void ShellWindow::closeLyricPage()
 {
     if (!m_lyricHost->isOpen() && !(m_lyricOverlay && m_lyricOverlay->active()))
         return;
-    // 开始滑出时立即卸载场景，避免关闭动画继续占用渲染资源。
-    m_lyricHost->closeLyrics();
+    // 滑出期间保留画面。中途反向展开时复用同一个场景。
+    m_lyricHost->setStyleOpen(false);
     m_lyricOverlay->closePage();   // 420ms 滑出；finished → 播放条回位（见 ctor）
     m_playBar->setLyricPageOpen(false);
     // 关闭歌词页时一并关闭附属弹窗。

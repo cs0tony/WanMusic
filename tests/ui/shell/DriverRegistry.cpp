@@ -54,7 +54,7 @@ void ShellWindow::startChecks()
         if (driver == QLatin1String("close"))
             QTimer::singleShot(7500, this, &ShellWindow::closeLyricPage);
         if (driver == QLatin1String("cycle")) {
-            // 生命周期回归：开→关（内容即刻卸载）→重开（重新装载）→关→销毁→再开
+            // 生命周期回归：开→关（滑出后卸载）→重开（重新装载）→关→销毁→再开
             QTimer::singleShot(7500, this, &ShellWindow::closeLyricPage);
             QTimer::singleShot(9500, this, [this] {
                 openLyricPage();
@@ -68,7 +68,14 @@ void ShellWindow::startChecks()
             QTimer::singleShot(79000, Qt::PreciseTimer, this, [this, probe] {
                 const bool ok = !m_lyricHost->viewAlive() && isVisible() && !probe->toggles;
                 qInfo().noquote() << "[shell] CHECK idle-no-flash" << (ok ? "= PASS" : "= FAIL");
+#ifdef Q_OS_WIN
+                const WId before = internalWinId();
+#endif
                 openLyricPage();
+#ifdef Q_OS_WIN
+                qInfo().noquote() << "[shell] CHECK rebuild-keeps-native-window"
+                                  << (before && internalWinId() == before ? "= PASS" : "= FAIL");
+#endif
                 qInfo() << "[shell] cycle: rebuilt after destroy, source ="
                         << m_lyricHost->lyricSource();
                 QTimer::singleShot(500, this, [] { QApplication::quit(); });

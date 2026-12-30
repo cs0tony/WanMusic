@@ -130,11 +130,12 @@ LyricOverlayWidget::LyricOverlayWidget(QWidget *parent)
     connect(m_translateBtn, &QPushButton::toggled, this, &LyricOverlayWidget::translateToggled);
 
     m_slide.setParent(this);
-    m_slide.setTargetObject(this);
-    m_slide.setPropertyName("slideGeometry");
+    connect(&m_slide, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) {
+        setSlideProgress(v.toReal());
+    });
     m_slide.setDuration(kSlideMs);
     m_slide.setEasingCurve(bezierSpline(0.30, 0.08, 0.00, 1.00));
-    connect(&m_slide, &QPropertyAnimation::finished, this,
+    connect(&m_slide, &QVariantAnimation::finished, this,
             &LyricOverlayWidget::finishSlide);
 
     m_hide.setParent(this);
@@ -176,8 +177,7 @@ void LyricOverlayWidget::initialize(LyricPageHost *stage, QWidget *playBar,
         m_stage->setGeometry(rect());
         m_stage->lower();   // 舞台垫底，播放条/按钮浮上
     }
-    setGeometry(pageRect());
-    applyLayout();
+    syncWindowResize();
 }
 
 QRect LyricOverlayWidget::pageRect() const
@@ -223,11 +223,18 @@ void LyricOverlayWidget::applyLayout()
     }
 }
 
-void LyricOverlayWidget::startSlide(const QRect &to, bool opening)
+void LyricOverlayWidget::setSlideProgress(qreal progress)
+{
+    m_slideProgress = progress;
+    const QRect page = pageRect();
+    setGeometry(page.translated(0, qRound(page.height() * (1.0 - progress))));
+}
+
+void LyricOverlayWidget::startSlide(bool opening)
 {
     m_slide.stop();
-    m_slide.setStartValue(geometry());
-    m_slide.setEndValue(to);
+    m_slide.setStartValue(m_slideProgress);
+    m_slide.setEndValue(opening ? 1.0 : 0.0);
     m_slide.setEasingCurve(opening ? bezierSpline(0.30, 0.08, 0.00, 1.00)
                                    : bezierSpline(0.50, 0.08, 0.00, 1.00));
     m_slide.start();
@@ -247,25 +254,27 @@ void LyricOverlayWidget::openPage()
     if (m_phase == Phase::Closing) {
         // 滑出过程中反向打开时从当前位置继续，避免跳到窗口底部。
         m_phase = Phase::Opening;
-        startSlide(pageRect(), true);
+        applyLayout();
+        startSlide(true);
         return;
     }
     m_phase = Phase::Opening;
     // 播放条移入覆盖层，保持在歌词界面上方。
+    setSlideProgress(0.0);
     m_playBar->setParent(this);
+    applyLayout();
+    m_playBar->show();
     setVisible(true);
     raise();
     if (m_titleBar)
         m_titleBar->raise();
-    applyLayout();
     // 动画期间按钮随歌词页移动。
     for (QWidget *b : { m_collapseBtn, m_themeBtn, m_styleBtn, m_translateBtn }) {
         b->setParent(this);
         b->show();
     }
     applyLayout();
-    setGeometry(QRect(0, pageRect().height(), pageRect().width(), pageRect().height()));
-    startSlide(pageRect(), true);
+    startSlide(true);
     if (!m_mouseFilterInstalled) {
         QApplication::instance()->installEventFilter(this);
         m_mouseFilterInstalled = true;
@@ -279,8 +288,7 @@ void LyricOverlayWidget::closePage()
     if (m_phase == Phase::Opening) {
         // 正在滑入时从当前位置反向滑出。
         m_phase = Phase::Closing;
-        startSlide(QRect(0, pageRect().height(), pageRect().width(), pageRect().height()),
-                   false);
+        startSlide(false);
         return;
     }
     // 已落定：按钮收回页内随滑出（撤销 QWK 标记先行）
@@ -291,11 +299,11 @@ void LyricOverlayWidget::closePage()
         const QRect g = b->geometry();
         b->setParent(this);
         b->setGeometry(g);
+        b->show();
         b->raise();
     }
     applyLayout();
-    startSlide(QRect(0, pageRect().height(), pageRect().width(), pageRect().height()),
-               false);
+    startSlide(false);
 }
 
 void LyricOverlayWidget::finishSlide()
@@ -305,7 +313,7 @@ void LyricOverlayWidget::finishSlide()
     if (opening) {
         m_phase = Phase::Open;
         // 超时结束时动画可能未完成，显式设置最终位置。
-        setGeometry(pageRect());
+        setSlideProgress(1.0);
         // 动画结束后将按钮移到标题栏上方。
         for (QWidget *b : { m_collapseBtn, m_themeBtn, m_styleBtn, m_translateBtn }) {
             const QRect g = b->geometry();
@@ -322,8 +330,7 @@ void LyricOverlayWidget::finishSlide()
     } else {
         m_phase = Phase::Closed;
         // 终态贴齐（滑出 = 底部全高，hide() 后不再可见，几何保持确定性）
-        setGeometry(QRect(0, pageRect().height(), pageRect().width(),
-                          pageRect().height()));
+        setSlideProgress(0.0);
         m_hide.stop();
         m_hideOffset = 0;
         emit hideOffsetChanged(0);
@@ -343,13 +350,7 @@ void LyricOverlayWidget::finishSlide()
 
 void LyricOverlayWidget::syncWindowResize()
 {
-    const QRect full = pageRect();
-    setGeometry(full);
-    if (m_slide.state() == QAbstractAnimation::Running) {
-        m_slide.setEndValue(m_phase == Phase::Opening
-                                ? full
-                                : QRect(0, full.height(), full.width(), full.height()));
-    }
+    setSlideProgress(m_slideProgress);
     applyLayout();
 }
 

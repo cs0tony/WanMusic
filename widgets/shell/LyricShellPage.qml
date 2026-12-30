@@ -18,9 +18,9 @@ Item {
     property bool hostOpenTranslate: true   // 翻译开关
     readonly property int hostLyricType: Style.lyricLayoutMode           // 主题模式 0默认/1封面/2歌词
     readonly property int hostLyricMoveMs: Style.lyricCalibrationMs         // 歌词位置校准 ms
-    property color hostMainColor: "#00ee66"
-    property color hostSecondColor: "#00b1ee"
-    property color hostThirdColor: "#9d4edd"
+    property color hostMainColor: "#18181b"
+    property color hostSecondColor: "#25252a"
+    property color hostThirdColor: "#343439"
 
     readonly property var selected: ExtensionCatalog.selectedLyrics
     readonly property string defaultSource: "qrc:/WanMusic/layout/MainLyric.qml"

@@ -2,6 +2,8 @@
 // Copyright (c) 2025-2026 QueMusic Contributors
 #include "MeshGradientItem.h"
 
+#include <QBuffer>
+#include <QImageReader>
 #include <QNetworkReply>
 #include <QQuickWindow>
 #include <QRandomGenerator>
@@ -53,8 +55,20 @@ void boxBlur(QImage &img, int radius, int iterations)
     }
 }
 
-QImage decodeCover(QImage img)
+// 只在 GUI 线程复用最近一次的 32×32 成品，不保留原图、长 data URL 或 GPU 纹理。
+struct LastBackground {
+    size_t key = 0;
+    QImage pixels;
+};
+
+QImage decodeCover(QImageReader &reader)
 {
+    if (reader.supportsOption(QImageIOHandler::ScaledSize)) {
+        const QSize size = reader.size();
+        if (size.width() > 128 && size.height() > 128)
+            reader.setScaledSize(size.scaled(128, 128, Qt::KeepAspectRatioByExpanding));
+    }
+    QImage img = reader.read();
     if (img.isNull())
         return {};
     img = img.scaled(32, 32, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
@@ -230,7 +244,6 @@ int BackgroundMaterial::compare(const QSGMaterial *other) const
 
 MeshGradientItem::MeshGradientItem(QQuickItem *parent)
     : QQuickItem(parent)
-    , m_network(new QNetworkAccessManager(this))
 {
     setFlag(ItemHasContents, true);
     m_timer.setInterval(16);
@@ -245,14 +258,6 @@ MeshGradientItem::MeshGradientItem(QQuickItem *parent)
             }
         }
         update();
-    });
-    connect(m_network, &QNetworkAccessManager::finished, this, [this](QNetworkReply *reply) {
-        reply->deleteLater();
-        if (reply->error() != QNetworkReply::NoError)
-            return;
-        const QByteArray data = reply->readAll();
-        QtConcurrent::run([data] { return decodeCover(QImage::fromData(data)); })
-            .then(this, [this](const QImage &img) { applyCover(img); });
     });
     connect(this, &QQuickItem::windowChanged, this, [this](QQuickWindow *win) {
         disconnect(m_windowVisibilityConn);
@@ -275,22 +280,70 @@ void MeshGradientItem::setCoverUrl(const QUrl &url)
 
 void MeshGradientItem::loadCover(const QUrl &url)
 {
-    const QString scheme = url.scheme();
-    if (scheme == QLatin1String("http") || scheme == QLatin1String("https")) {
-        m_network->get(QNetworkRequest(url));
+    static LastBackground last;
+    if (m_request)
+        m_request->abort();
+    // 流体着色器直接使用已提取的颜色，只有经典模式采样封面。
+    if (m_algorithm == 0 || url.isEmpty())
+        return;
+    const size_t key = qHash(url);
+    if (last.key == key && !last.pixels.isNull()) {
+        applyCover(last.pixels);
         return;
     }
-    QtConcurrent::run([url] {
+    const auto ready = [this, url, key](const QImage &img) {
+        if (m_algorithm == 0 || url != m_coverUrl || img.isNull())
+            return;
+        last = {key, img};
+        applyCover(img);
+    };
+    const auto decodeBytes = [](const QByteArray &bytes) {
+        QBuffer buffer;
+        buffer.setData(bytes);
+        buffer.open(QIODevice::ReadOnly);
+        QImageReader reader(&buffer);
+        return decodeCover(reader);
+    };
+
+    const QString scheme = url.scheme();
+    if (scheme == QLatin1String("http") || scheme == QLatin1String("https")) {
+        if (!m_network)
+            m_network = new QNetworkAccessManager(this);
+        QNetworkRequest request(url);
+        request.setTransferTimeout(8000);
+        auto *reply = m_network->get(request);
+        m_request = reply;
+        constexpr qint64 maxBytes = 8 * 1024 * 1024;
+        connect(reply, &QNetworkReply::downloadProgress, this, [reply](qint64 done, qint64) {
+            if (done > maxBytes)
+                reply->abort();
+        });
+        connect(reply, &QNetworkReply::finished, this, [this, reply, ready, decodeBytes] {
+            reply->deleteLater();
+            if (reply != m_request)
+                return;
+            m_request.clear();
+            if (reply->error() == QNetworkReply::NoError && reply->bytesAvailable() <= maxBytes)
+                QtConcurrent::run(decodeBytes, reply->readAll()).then(this, ready);
+        });
+        return;
+    }
+    QtConcurrent::run([url, decodeBytes] {
         if (url.scheme() == QLatin1String("data")) {
-            const QByteArray raw = QByteArray::fromBase64(
-                url.toString().section(QLatin1String("base64,"), 1).toUtf8());
-            return decodeCover(QImage::fromData(raw));
+            const QByteArray data = url.toEncoded();
+            const auto comma = data.indexOf(',');
+            if (comma < 0)
+                return QImage();
+            const QByteArray bytes = QByteArray::fromPercentEncoding(data.mid(comma + 1));
+            return decodeBytes(data.left(comma).endsWith(";base64")
+                                   ? QByteArray::fromBase64(bytes) : bytes);
         }
         QString path = url.isLocalFile() ? url.toLocalFile() : url.toString();
         if (path.startsWith(QLatin1String("qrc:")))
             path.remove(0, 3);
-        return decodeCover(QImage(path));
-    }).then(this, [this](const QImage &img) { applyCover(img); });
+        QImageReader reader(path);
+        return decodeCover(reader);
+    }).then(this, ready);
 }
 
 void MeshGradientItem::applyCover(const QImage &img)
@@ -334,6 +387,12 @@ void MeshGradientItem::setAlgorithm(int a)
     if (a == m_algorithm)
         return;
     m_algorithm = a;
+    if (a == 0) {
+        m_coverImage = {};
+        m_coverDirty = false;
+        m_transitioning = false;
+    }
+    loadCover(m_coverUrl);
     emit algorithmChanged();
     update();
 }
@@ -511,22 +570,23 @@ QSGNode *MeshGradientItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
     CoverNode *cur = root->current;
     if (static_cast<BackgroundMaterial *>(cur->material())->algorithm != m_algorithm) {
         cur->setMaterial(new BackgroundMaterial(m_algorithm));
+        delete cur->texture;
+        cur->texture = nullptr;
         m_geoSize = QSizeF();
         m_geoAlgorithm = -1;
     }
 
-    const auto setupTexture = [this](QSGTexture *tex) {
+    const auto setupTexture = [](QSGTexture *tex) {
         tex->setFiltering(QSGTexture::Linear);
         // 镜像重复：UV 旋转出界按正反正反取样，处处连续
         tex->setHorizontalWrapMode(QSGTexture::MirroredRepeat);
         tex->setVerticalWrapMode(QSGTexture::MirroredRepeat);
         return tex;
     };
-    if (!cur->texture && !m_coverImage.isNull()) {
+    if (m_algorithm != 0 && !cur->texture && !m_coverImage.isNull()) {
         cur->texture = setupTexture(window()->createTextureFromImage(m_coverImage));
-        m_coverImage = QImage();
     }
-    if (!cur->texture) {
+    if (m_algorithm != 0 && !cur->texture) {
         QImage fallback(4, 4, QImage::Format_RGB32);
         fallback.fill(m_colors[0]);
         cur->texture = setupTexture(window()->createTextureFromImage(fallback));

@@ -7,6 +7,7 @@
 #include <QElapsedTimer>
 #include <QImage>
 #include <QNetworkAccessManager>
+#include <QPointer>
 #include <QQuickItem>
 #include <QSGMaterial>
 #include <QTimer>
@@ -51,6 +52,9 @@ public:
 
     QUrl coverUrl() const { return m_coverUrl; }
     void setCoverUrl(const QUrl &url);
+#ifdef WANMUSIC_ENABLE_UI_TESTS
+    const QImage &backgroundPixels() const { return m_coverImage; }
+#endif
 
     QColor color1() const { return m_colors[0]; }
     void setColor1(const QColor &c);
@@ -97,7 +101,8 @@ private:
     bool m_coverDirty = false;
     bool m_transitioning = false;
     float m_fade = 1.0f;
-    QNetworkAccessManager *m_network;
+    QNetworkAccessManager *m_network = nullptr;
+    QPointer<QNetworkReply> m_request;
     QTimer m_timer;
     QElapsedTimer m_elapsed;
     QMetaObject::Connection m_windowVisibilityConn;

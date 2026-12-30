@@ -22,7 +22,7 @@ constexpr qint64 kMaxCoverBytes = 8LL * 1024 * 1024;
 // 封面无有效主色（纯灰/纯白）时的兜底配色
 QVector<QColor> defaultColors()
 {
-    return { QColor(0x00, 0xEE, 0x66), QColor(0x00, 0xB1, 0xEE), QColor(0x9D, 0x4E, 0xDD) };
+    return { QColor(0x18, 0x18, 0x1b), QColor(0x25, 0x25, 0x2a), QColor(0x34, 0x34, 0x39) };
 }
 
 QImage readScaled(QImageReader &reader)
@@ -59,11 +59,8 @@ QImage decodeForColor(const QByteArray &data)
 
 } // namespace
 
-ColorExtractor::ColorExtractor(QObject *parent) : QObject(parent), m_networkManager(new QNetworkAccessManager(this))
+ColorExtractor::ColorExtractor(QObject *parent) : QObject(parent)
 {
-    m_cache.setMaxCost(128);
-    connect(m_networkManager, &QNetworkAccessManager::finished,
-            this, &ColorExtractor::onImageDownloaded);
 }
 
 QUrl ColorExtractor::imageSource() const
@@ -94,18 +91,34 @@ void ColorExtractor::extractColorsFromUrl(const QUrl &url)
 {
     m_imageSource = url;
 
-    // 取消上一张封面的下载
-    if (m_pendingReply) {
-        m_pendingReply->abort();
+    // 即使新封面命中缓存，也要丢弃上一首仍在队列中或解码中的结果。
+    ++m_generation;
+    m_pendingTask = nullptr;
+    if (auto *reply = m_pendingReply.data()) {
         m_pendingReply.clear();
+        reply->abort();
     }
-
-    if (url.isLocalFile()) {
-        const QString path = url.toLocalFile();
-        runTask(url.toString(), [path]() {
-            return extract(decodeForColor(path));
-        });
-    } else if (!url.isEmpty()) {
+    if (url.isEmpty()) {
+        setBusy(false);
+        applyResult({defaultColors()});
+        return;
+    }
+    // 内嵌封面的 data URL 可能很大，缓存只持有定长键和取出的颜色。
+    if (const auto *cached = m_cache.object(qHash(url))) {
+        setBusy(false);
+        applyResult(*cached);
+        return;
+    }
+    if (url.isLocalFile() || url.scheme() == QLatin1String("qrc")) {
+        const QString path = url.isLocalFile() ? url.toLocalFile() : QLatin1Char(':') + url.path();
+        runTask([path]() { return extract(decodeForColor(path)); });
+    } else {
+        if (!m_networkManager) {
+            m_networkManager = new QNetworkAccessManager(this);
+            connect(m_networkManager, &QNetworkAccessManager::finished,
+                    this, &ColorExtractor::onImageDownloaded);
+        }
+        setBusy(true);
         QNetworkRequest request(url);
         request.setTransferTimeout(8000);
         request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
@@ -121,51 +134,33 @@ void ColorExtractor::extractColorsFromUrl(const QUrl &url)
 
 void ColorExtractor::onImageDownloaded(QNetworkReply *reply)
 {
-    if (reply == m_pendingReply)
-        m_pendingReply.clear();
     reply->deleteLater();
-
-    if (reply->error() != QNetworkReply::NoError)
+    if (reply != m_pendingReply)
         return;
-
-    const QByteArray data = reply->readAll();
-    if (data.isEmpty() || data.size() > kMaxCoverBytes)
-        return;
-    const QString cacheKey = reply->url().toString();
-    // 网络图解码也放后台
-    runTask(cacheKey, [data]() {
-        return extract(decodeForColor(data));
-    });
-}
-
-void ColorExtractor::runTask(const QString &cacheKey, const std::function<ExtractionResult()> &task)
-{
-    if (cacheKey.isEmpty())
-        return;
-
-    if (ExtractionResult *cached = m_cache.object(cacheKey)) {
-        applyResult(*cached);
+    m_pendingReply.clear();
+    if (reply->error() != QNetworkReply::NoError || !reply->bytesAvailable()
+        || reply->bytesAvailable() > kMaxCoverBytes) {
+        setBusy(false);
+        applyResult({defaultColors()});
         return;
     }
+    runTask([data = reply->readAll()] { return extract(decodeForColor(data)); });
+}
 
-    ++m_generation;
+void ColorExtractor::runTask(std::function<ExtractionResult()> task)
+{
     setBusy(true);
-
-    // 只保留一个在跑的任务：快速切歌时旧任务的结果没人要，留着只是白占内存
-    m_pendingKey = cacheKey;
-    m_pendingTask = task;
+    m_pendingTask = std::move(task);
     if (!m_taskRunning)
         startTask();
 }
 
 void ColorExtractor::startTask()
 {
-    if (m_pendingKey.isEmpty() || !m_pendingTask)
+    if (!m_pendingTask)
         return;
-
-    const QString key = m_pendingKey;
-    std::function<ExtractionResult()> task = std::move(m_pendingTask);
-    m_pendingKey.clear();
+    const size_t key = qHash(m_imageSource);
+    auto task = std::move(m_pendingTask);
     m_pendingTask = nullptr;
 
     m_taskRunning = true;

@@ -128,8 +128,8 @@ private:
     qreal m_audioLevel = 0.0;
     qreal m_audioGain = 1.0;
     qreal m_density = 1.0;
-    QColor m_color1 = QColor::fromString("#00ee66");
-    QColor m_color2 = QColor::fromString("#00b1ee");
+    QColor m_color1 = QColor::fromString("#18181b");
+    QColor m_color2 = QColor::fromString("#25252a");
 };
 
 #endif // LYRICSSTAGE_H

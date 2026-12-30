@@ -238,9 +238,9 @@ private:
     class ColorExtractor *m_colorExtractor = nullptr;
     LyricPageHost *m_lyricHost = nullptr;
     bool m_lyricTranslateOpen = true;
-    QColor m_stageColor1{0x00, 0xee, 0x66};
-    QColor m_stageColor2{0x00, 0xb1, 0xee};
-    QColor m_stageColor3{0x9d, 0x4e, 0xdd};
+    QColor m_stageColor1{0x18, 0x18, 0x1b};
+    QColor m_stageColor2{0x25, 0x25, 0x2a};
+    QColor m_stageColor3{0x34, 0x34, 0x39};
     class QVariantAnimation *m_stageColorAnime = nullptr;   // 320ms OutCubic 渐变
     QMetaObject::Connection m_stageColorLerp;               // 渐变插值接线（换向重挂）
     LocalLibraryContainer *m_localContainer = nullptr;

@@ -16,8 +16,8 @@ Item {
     property int lyricSize: 0
     property bool openTranslate: true
     property var translateModel: []
-    property color mainColor: "#00ee66"
-    property color secondColor: "#00b1ee"
+    property color mainColor: "#18181b"
+    property color secondColor: "#25252a"
     property int hideHeight: 0              // 宿主沉浸模式偏移
 
     readonly property real rowH: (lyricSize * 1.35 + 78) * 1.45

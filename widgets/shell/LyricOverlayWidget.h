@@ -5,7 +5,6 @@
 #define WANMUSIC_SHELL_LYRICOVERLAYWIDGET_H
 
 #include <QEasingCurve>
-#include <QPropertyAnimation>
 #include <QPushButton>
 #include <QTimer>
 #include <QVariantAnimation>
@@ -38,8 +37,6 @@ private:
 class LyricOverlayWidget final : public QWidget
 {
     Q_OBJECT
-    // 通过可写的几何属性同步滑动动画和内部控件布局。
-    Q_PROPERTY(QRect slideGeometry READ slideGeometry WRITE setSlideGeometry)
 
 public:
     enum class Phase { Closed, Opening, Open, Closing };
@@ -57,9 +54,6 @@ public:
     bool isOpen() const { return m_phase == Phase::Open; }
     // 页面处于任一活动态（打开中/已打开/关闭中）——Esc 分层与驱动判定用
     bool active() const { return m_phase != Phase::Closed; }
-
-    QRect slideGeometry() const { return geometry(); }
-    void setSlideGeometry(const QRect &rect) { setGeometry(rect); }
 
     int hideOffset() const { return m_hideOffset; }
     qreal chromeOpacity() const;
@@ -107,7 +101,8 @@ protected:
 private:
     void applyLayout();
     void animateHideTo(int target);
-    void startSlide(const QRect &to, bool opening);
+    void startSlide(bool opening);
+    void setSlideProgress(qreal progress);
     void finishSlide();
     QRect pageRect() const;
     int stageBtnY() const;
@@ -126,7 +121,8 @@ private:
     bool m_autoHideEnabled = true;
     bool m_styleActive = false;
 
-    QPropertyAnimation m_slide;
+    qreal m_slideProgress = 0.0;
+    QVariantAnimation m_slide;
     QVariantAnimation m_hide;
     QTimer m_hideDelay;
     QTimer m_slideWatchdog;      // 滑动超时后直接设置最终位置
