@@ -80,6 +80,12 @@ Config::Config(QObject *parent)
     WAN_MUSIC_OPTIONS(WAN_MUSIC_LOAD)
 #undef WAN_MUSIC_LOAD
 
+    // 旧版默认进入源模式，仅切换过模式的用户才会有 libraryMode 记录。
+    // 保留已有选择，是否能进入源模式要等目录确认插件仍然可用。
+    if (!m_musicSourceId.isEmpty()
+        && !AppSettings::value(QStringLiteral("Options"), QStringLiteral("libraryMode")).isValid())
+        m_libraryMode = QStringLiteral("source");
+
     // 在线音乐缓存三项持久化在独立 StreamCache 分组，不能与 Options 混读
 #define WAN_MUSIC_STREAM_CACHE_LOAD(TYPE, NAME, DEFAULT) m_##NAME = AppSettings::get<TYPE>(QStringLiteral("StreamCache"), #NAME, DEFAULT);
     WAN_MUSIC_STREAM_CACHE_OPTIONS(WAN_MUSIC_STREAM_CACHE_LOAD)
@@ -253,6 +259,9 @@ void Config::persistOrForwardOption(const char *key, const QVariant &value)
         AppSettings::setValue(QStringLiteral("Options"), QString::fromLatin1(key), MediaIdentity::providerId(value.toInt()));
         return;
     }
+    // 在设置页首次指定默认源不会触发模式变化，也要记录当下的本地模式。
+    if (!qstrcmp(key, "musicSourceId"))
+        AppSettings::setValue(QStringLiteral("Options"), QStringLiteral("libraryMode"), m_libraryMode);
     if (qstrncmp(key, "streamCache", sizeof("streamCache") - 1) == 0)
         AppSettings::setValue(QStringLiteral("StreamCache"), QString::fromLatin1(key), value);
     else
