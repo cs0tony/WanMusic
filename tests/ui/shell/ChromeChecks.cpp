@@ -185,6 +185,45 @@ void ShellWindow::runTb2Driver()
               macTrafficLightsArea({60, 16}, 40, 32).center() == QPoint(46, 20));
         check("lights-short-native-bar",
               macTrafficLightsArea({54, 14}, 48, 28).center() == QPoint(43, 21));
+#else
+        // 用未显示的窗口切换状态，离屏后端同样能验证系统按钮布局与显隐。
+        QWidget frame;
+        TitleBarWidget bar(&frame);
+        bar.resize(900, 48);
+        auto *min = bar.minimizeButton();
+        auto *max = bar.maximizeButton();
+        auto *close = bar.closeButton();
+        check("native-frame-no-duplicates", min->isHidden() && max->isHidden() && close->isHidden());
+        bar.setNativeFrame(false);
+        bar.layout()->setGeometry(bar.rect());
+        check("caption-flush", min->y() == 0 && min->height() == bar.height()
+              && max->geometry() == min->geometry().translated(min->width(), 0)
+              && close->geometry() == max->geometry().translated(max->width(), 0)
+              && close->geometry().right() == bar.rect().right());
+#ifdef Q_OS_WIN
+        check("caption-windows-size", close->size() == QSize(46, 48));
+#endif
+        bar.setImmersive(true, true);
+        bar.setStageButtonsOpacity(0.0);
+        frame.setWindowState(Qt::WindowMaximized);
+        bar.syncWindowState();
+        check("caption-maximized-visible", !min->isHidden() && !max->isHidden() && !close->isHidden());
+        frame.setWindowState(Qt::WindowFullScreen);
+        bar.syncWindowState();
+        check("caption-immersive-hidden", min->isHidden() && max->isHidden() && close->isHidden());
+        bar.setStageButtonsOpacity(0.5);
+        check("caption-fading", min->graphicsEffect() && max->graphicsEffect() && close->graphicsEffect());
+        bar.setStageButtonsOpacity(1.0);
+        check("caption-mouse-restored", !min->isHidden() && !max->isHidden() && !close->isHidden()
+              && !close->graphicsEffect());
+        bar.setStageButtonsOpacity(0.0);
+        frame.setWindowState(Qt::WindowNoState);
+        bar.syncWindowState();
+        check("caption-leave-fullscreen", !close->isHidden() && bar.settingsButton()->isHidden());
+
+        QWNavList list;
+        list.addNav("首页", 0, "home");
+        check("nav-row-height", list.sizeHintForRow(0) == 36);
 #endif
         // 窗口栏 geometry = 原生窗取证（Cocoa contentView 覆盖/QWK 命中/最大化）：
         // offscreen/minimal 无 NSWindow，tb2ProbeChrome 拿合成 winId 直接崩
@@ -263,7 +302,8 @@ void ShellWindow::runTb2Driver()
             const int wd = window()->width();
             check("deadzone-sample-left-drag", draggableAt(QPoint(120, 15)));
             check("deadzone-sample-mid-drag", draggableAt(QPoint(wd / 2, 15)));
-            check("deadzone-sample-right-drag", draggableAt(QPoint(wd - 120, 15)));
+            const auto controls = m_titleBar->fullScreenButton()->mapTo(window(), QPoint());
+            check("deadzone-sample-right-drag", draggableAt(QPoint(controls.x() - 16, 15)));
             check("deadzone-below-strip-drag", draggableAt(QPoint(wd / 2, 45)));
             // 交互子项命中不受影响（钮中心不走拖拽区 + QWK hit-test 标记在册）
             const auto center = [this](QWidget *c) {
@@ -278,6 +318,13 @@ void ShellWindow::runTb2Driver()
                   m_windowAgent && m_windowAgent->isHitTestVisible(m_titleBar->backButton()));
             check("qwk-settings-hit-test-visible",
                   m_windowAgent && m_windowAgent->isHitTestVisible(m_titleBar->settingsButton()));
+#ifndef Q_OS_MAC
+            check("qwk-system-buttons", m_windowAgent
+                  && m_windowAgent->systemButton(QWK::WindowAgentBase::Minimize) == m_titleBar->minimizeButton()
+                  && m_windowAgent->systemButton(QWK::WindowAgentBase::Maximize) == m_titleBar->maximizeButton()
+                  && m_windowAgent->systemButton(QWK::WindowAgentBase::Close) == m_titleBar->closeButton()
+                  && !draggableAt(QPoint(wd - 1, 15)));
+#endif
 
             // 最大化态复测（Qt/QWK 状态切换后几何漂移
             // 是死区疑似来源之一）

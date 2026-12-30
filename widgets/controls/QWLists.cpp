@@ -123,6 +123,16 @@ public:
 
     void setIconPx(int px) { m_iconPx = qMax(8, px); }
 
+#ifndef Q_OS_MACOS
+    QSize sizeHint(const QStyleOptionViewItem &opt, const QModelIndex &idx) const override
+    {
+        QSize hint = QStyledItemDelegate::sizeHint(opt, idx);
+        // 与 Cocoa 默认导航总行高一致（含上下各 2px 的外边距），大字保留余量。
+        hint.setHeight(qMax(36, opt.fontMetrics.height() + 12));
+        return hint;
+    }
+#endif
+
     void paint(QPainter *p, const QStyleOptionViewItem &opt,
                const QModelIndex &idx) const override
     {

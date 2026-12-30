@@ -498,16 +498,19 @@ void QWComboBox::paintEvent(QPaintEvent *event)
     // 明确指定文字字体，避免图标字体中的空字形影响测量。
     f.setFamily(AppFont::textFamily());
     p.setFont(f);
-    p.setPen(theme->color(isEnabled() ? QWTheme::Role::Ink : QWTheme::Role::Ink2));
+    const bool placeholder = currentIndex() < 0;
+    p.setPen(theme->color(isEnabled() && !placeholder ? QWTheme::Role::Ink : QWTheme::Role::Ink2));
     p.drawText(rect().adjusted(12, 0, -28, 0), Qt::AlignVCenter | Qt::AlignLeft,
-               currentText());
+               placeholder ? placeholderText() : currentText());
 
-    // chevron-down：AA 双线（不依赖图标字体；QSS ::down-arrow 已压 0 尺寸兜底）
-    const qreal cx = width() - 15;
-    const qreal cy = height() / 2.0;
-    p.setPen(QPen(theme->color(QWTheme::Role::Ink2), 1.6));
-    p.drawLine(QPointF(cx - 3.5, cy - 2), QPointF(cx, cy + 2));
-    p.drawLine(QPointF(cx, cy + 2), QPointF(cx + 3.5, cy - 2));
+    // 单个字形直接按当前屏幕的像素比绘制，避免两段线的端帽错位。
+    f.setFamily(QWIcon::fontFamily());
+    f.setPixelSize(16);
+    p.setFont(f);
+    p.setRenderHint(QPainter::TextAntialiasing);
+    p.setPen(theme->color(QWTheme::Role::Ink2));
+    p.drawText(QRect(width() - 30, 0, 30, height()), Qt::AlignCenter,
+               QWIcon::glyph(QStringLiteral("chevron-down")));
 }
 
 void QWComboBox::showPopup()

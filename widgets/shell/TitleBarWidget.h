@@ -36,6 +36,8 @@ public:
 
     // 将交互控件注册为标题栏内的可点击区域。
     QList<QWidget *> interactiveChildren() const;
+    // 窗口代理接管后才显示自绘三键，保留系统边框时不重复显示。
+    void setNativeFrame(bool native);
 
     // 沉浸模式保留右侧窗口操作，隐藏左侧导航。
     void setImmersive(bool immersive, bool stageMode = false);
@@ -71,6 +73,8 @@ private:
     QWButton *m_maximize = nullptr;
     QWButton *m_close = nullptr;
     Qt::WindowStates m_prevStates = Qt::WindowMaximized;
+    bool m_nativeFrame = true;
+    qreal m_stageButtonsOpacity = 1.0;
     bool m_immersive = false;
     bool m_stageMode = false;
     bool m_forwardAvailable = false;

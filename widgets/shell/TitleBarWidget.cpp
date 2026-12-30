@@ -9,19 +9,100 @@
 #include "../controls/QWWidgets.h"
 
 #include <QGraphicsOpacityEffect>
+#include <QHBoxLayout>
 #include <QHoverEvent>
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPainter>
-#include <QVBoxLayout>
+#include <QStyle>
 
 namespace {
-// 左行锚 sidebar.width+16（widgets
-// 侧栏定宽 210 → 226）；右行右边距 16；交互钮沿用 widgets 壳 28x28 字形钮
 constexpr int kBarHeight = 48;
 constexpr int kSidebarWidth = 210;
 constexpr int kLeftOffset = kSidebarWidth + 16;
 constexpr int kRightMargin = 16;
+
+#ifndef Q_OS_MAC
+class CaptionButton final : public QWButton
+{
+public:
+    CaptionButton(QStyle::StandardPixmap role, const QString &label, QWidget *parent)
+        : QWButton(Variant::Icon, {}, parent), m_role(role)
+    {
+        setToolTip(label);
+        setAccessibleName(label);
+        setCursor(Qt::ArrowCursor);
+        setFocusPolicy(Qt::NoFocus);
+        setAttribute(Qt::WA_LayoutUsesWidgetRect);
+#ifdef Q_OS_WIN
+        setFixedSize(46, kBarHeight);
+#else
+        setFixedSize(qBound(32, style()->pixelMetric(QStyle::PM_TitleBarButtonSize),
+                            kBarHeight), kBarHeight);
+#endif
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        const bool stage = QWStageColors::active(this);
+        const bool hovered = underMouse() || isDown();
+        const bool close = m_role == QStyle::SP_TitleBarCloseButton;
+        const auto *theme = QWTheme::instance();
+        if (hovered) {
+            QColor fill = stage ? QWStageColors::hover : theme->color(QWTheme::Role::Hover);
+            if (isDown())
+                fill = stage ? QWStageColors::selected : theme->color(QWTheme::Role::Press);
+            if (close)
+                fill = isDown() ? QColor(196, 43, 28, 200) : QColor(196, 43, 28);
+            p.fillRect(rect(), fill);
+        }
+        const bool restore = m_role == QStyle::SP_TitleBarMaxButton
+            && (window()->isMaximized() || window()->isFullScreen());
+        const auto role = restore ? QStyle::SP_TitleBarNormalButton : m_role;
+        if (!window()->isActiveWindow() && !hovered)
+            p.setOpacity(0.55);
+#ifdef Q_OS_WIN
+        // 使用系统标题栏字形，Windows 10 回退到同码位的 MDL2。
+        const QChar glyph = close ? u'\ue8bb' : restore ? u'\ue923'
+            : role == QStyle::SP_TitleBarMaxButton ? u'\ue922' : u'\ue921';
+        QFont font;
+        font.setFamilies({QStringLiteral("Segoe Fluent Icons"), QStringLiteral("Segoe MDL2 Assets")});
+        font.setPixelSize(10);
+        if (QFontMetrics(font).inFont(glyph)) {
+            p.setFont(font);
+            p.setPen(close && hovered ? QColor(Qt::white)
+                                      : stage ? QWStageColors::ink : theme->color(QWTheme::Role::Ink));
+            p.drawText(rect(), Qt::AlignCenter, QString(glyph));
+            return;
+        }
+#endif
+        const int side = qBound(12, style()->pixelMetric(QStyle::PM_TitleBarButtonIconSize), 20);
+        const QRect iconRect((width() - side) / 2, (height() - side) / 2, side, side);
+        style()->standardIcon(role, nullptr, this).paint(&p, iconRect);
+    }
+
+private:
+    const QStyle::StandardPixmap m_role;
+};
+#endif
+
+void fadeButton(QWidget *button, qreal opacity)
+{
+    if (opacity > 0.0 && opacity < 1.0) {
+        auto *effect = qobject_cast<QGraphicsOpacityEffect *>(button->graphicsEffect());
+        if (!effect) {
+            effect = new QGraphicsOpacityEffect(button);
+            button->setGraphicsEffect(effect);
+        }
+        effect->setOpacity(opacity);
+    } else {
+        button->setGraphicsEffect(nullptr);
+    }
+    // 完全隐去时退出 QWK 系统按钮命中和焦点链。
+    button->setVisible(opacity > 0.0);
+}
 } // namespace
 
 TitleBarWidget::TitleBarWidget(QWidget *parent)
@@ -84,27 +165,26 @@ TitleBarWidget::TitleBarWidget(QWidget *parent)
     layout->addWidget(m_settings);
 
 #ifndef Q_OS_MAC
-    // macOS 使用系统窗口按钮。
-    m_minimize = QWButton::icon(QStringLiteral("minimize"),
-                                QStringLiteral("最小化"), this);
-    m_minimize->setObjectName(QStringLiteral("modeToggle"));
-    m_minimize->setFixedSize(28, 28);
+    // 三键共用零间隙布局，仍是标题栏的直接子项，供 QWK 注册原生命中。
+    auto *caption = new QHBoxLayout;
+    caption->setSpacing(0);
+    caption->setContentsMargins(0, 0, 0, 0);
+    layout->addLayout(caption);
+    m_minimize = new CaptionButton(QStyle::SP_TitleBarMinButton, tr("最小化"), this);
+    m_maximize = new CaptionButton(QStyle::SP_TitleBarMaxButton, tr("最大化"), this);
+    m_close = new CaptionButton(QStyle::SP_TitleBarCloseButton, tr("关闭"), this);
+    for (auto *button : {m_minimize, m_maximize, m_close}) {
+        caption->addWidget(button);
+        button->hide();
+    }
     connect(m_minimize, &QWButton::clicked, this, [this] { window()->showMinimized(); });
-    layout->addWidget(m_minimize);
-
-    m_maximize = QWButton::icon(QStringLiteral("square"),
-                                QStringLiteral("最大化"), this);
-    m_maximize->setObjectName(QStringLiteral("modeToggle"));
-    m_maximize->setFixedSize(28, 28);
-    connect(m_maximize, &QWButton::clicked, this,
-            &TitleBarWidget::toggleMaximizeRestore);
-    layout->addWidget(m_maximize);
-
-    m_close = QWButton::icon(QStringLiteral("x"), QStringLiteral("关闭"), this);
-    m_close->setObjectName(QStringLiteral("modeToggle"));
-    m_close->setFixedSize(28, 28);
+    connect(m_maximize, &QWButton::clicked, this, [this] {
+        if (window()->isFullScreen())
+            toggleFullScreen();
+        else
+            toggleMaximizeRestore();
+    });
     connect(m_close, &QWButton::clicked, this, [this] { window()->close(); });
-    layout->addWidget(m_close);
 #endif
 
     // 主题切换 → 双色底重绘（QSS 管不到自绘 paintEvent，走 QWTheme token）
@@ -135,24 +215,26 @@ void TitleBarWidget::setImmersive(bool immersive, bool stageMode)
     update();
 }
 
+void TitleBarWidget::setNativeFrame(bool native)
+{
+    if (!m_minimize || m_nativeFrame == native)
+        return;
+    m_nativeFrame = native;
+    layout()->setContentsMargins(kLeftOffset, 0, native ? kRightMargin : 0, 0);
+    setStageButtonsOpacity(m_stageButtonsOpacity);
+}
+
 void TitleBarWidget::setStageButtonsOpacity(qreal opacity)
 {
-    // 只同步歌词工具钮，不动系统窗口按钮。终态解绑效果，完全隐去时退出命中和焦点链。
-    if (!m_stageMode)
-        opacity = 1.0;
-    for (auto *button : {m_fullScreen, m_settings}) {
-        if (opacity > 0.0 && opacity < 1.0) {
-            auto *effect = qobject_cast<QGraphicsOpacityEffect *>(button->graphicsEffect());
-            if (!effect) {
-                effect = new QGraphicsOpacityEffect(button);
-                button->setGraphicsEffect(effect);
-            }
-            effect->setOpacity(opacity);
-        } else {
-            button->setGraphicsEffect(nullptr);
-        }
-        button->setVisible(opacity > 0.0);
-    }
+    m_stageButtonsOpacity = m_stageMode ? opacity : 1.0;
+    for (auto *button : {m_fullScreen, m_settings})
+        fadeButton(button, m_stageButtonsOpacity);
+#ifndef Q_OS_MAC
+    const qreal captionOpacity = m_nativeFrame ? 0.0
+        : window()->isFullScreen() ? m_stageButtonsOpacity : 1.0;
+    for (auto *button : {m_minimize, m_maximize, m_close})
+        fadeButton(button, captionOpacity);
+#endif
 }
 
 void TitleBarWidget::setForwardAvailable(bool available)
@@ -193,9 +275,12 @@ void TitleBarWidget::syncWindowState()
     m_fullScreen->setToolTip(w->isFullScreen() ? QStringLiteral("退出全屏")
                                                : QStringLiteral("全屏"));
 #ifndef Q_OS_MAC
-    if (m_maximize)
-        m_maximize->setToolTip(w->isMaximized() ? QStringLiteral("还原")
-                                                : QStringLiteral("最大化"));
+    const auto label = w->isFullScreen() ? tr("退出全屏")
+        : w->isMaximized() ? tr("还原") : tr("最大化");
+    m_maximize->setToolTip(label);
+    m_maximize->setAccessibleName(label);
+    m_maximize->update();
+    setStageButtonsOpacity(m_stageButtonsOpacity);
 #endif
 }
 
@@ -218,7 +303,7 @@ void TitleBarWidget::toggleMaximizeRestore()
 {
     auto *w = window();
     if (w->isFullScreen())
-        return;   // 全屏优先走全屏钮退出，不掺合最大化切换
+        return;
     if (w->isMaximized())
         w->showNormal();
     else
