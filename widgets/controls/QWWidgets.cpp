@@ -503,13 +503,6 @@ void QWComboBox::paintEvent(QPaintEvent *event)
     p.drawText(rect().adjusted(12, 0, -28, 0), Qt::AlignVCenter | Qt::AlignLeft,
                placeholder ? placeholderText() : currentText());
 
-#ifdef Q_OS_MACOS
-    const qreal cx = width() - 15;
-    const qreal cy = height() / 2.0;
-    p.setPen(QPen(theme->color(QWTheme::Role::Ink2), 1.6));
-    p.drawLine(QPointF(cx - 3.5, cy - 2), QPointF(cx, cy + 2));
-    p.drawLine(QPointF(cx, cy + 2), QPointF(cx + 3.5, cy - 2));
-#else
     // 单个字形直接按当前屏幕的像素比绘制，避免两段线的端帽错位。
     f.setFamily(QWIcon::fontFamily());
     f.setPixelSize(16);
@@ -518,7 +511,6 @@ void QWComboBox::paintEvent(QPaintEvent *event)
     p.setPen(theme->color(QWTheme::Role::Ink2));
     p.drawText(QRect(width() - 30, 0, 30, height()), Qt::AlignCenter,
                QWIcon::glyph(QStringLiteral("chevron-down")));
-#endif
 }
 
 void QWComboBox::showPopup()

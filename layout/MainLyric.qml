@@ -786,7 +786,7 @@ Item {
                 anchors.centerIn: parent
                 spacing: 7
                 Shape {
-                    preferredRendererType: Qt.platform.os === "windows" ? Shape.CurveRenderer : Shape.UnknownRenderer
+                    preferredRendererType: Shape.CurveRenderer
                     width: 12
                     height: 14
                     anchors.verticalCenter: parent.verticalCenter
