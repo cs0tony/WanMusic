@@ -16,13 +16,43 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #ifdef Q_OS_WIN
-#include <QWKCore/qwindowkit_windows.h>
+#include <QtCore/qt_windows.h>
+
+namespace {
+
+// 与 QWindowKit 内部判断一致：官方 Mica/背板 DWM API 自 Windows 11 22H2
+// （10.0.22621）起可用。RtlGetVersion 返回真实系统版本，不受应用清单影响。
+struct RealOSVersionInfo {
+    DWORD dwOSVersionInfoSize;
+    DWORD dwMajorVersion;
+    DWORD dwMinorVersion;
+    DWORD dwBuildNumber;
+    DWORD dwPlatformId;
+    wchar_t szCSDVersion[128];
+};
+
+bool win11_22H2OrGreater()
+{
+    const auto rtlGetVersion = reinterpret_cast<LONG(WINAPI *)(RealOSVersionInfo *)>(
+        ::GetProcAddress(::GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion"));
+    if (!rtlGetVersion)
+        return false;
+    RealOSVersionInfo info{};
+    info.dwOSVersionInfoSize = sizeof(info);
+    if (rtlGetVersion(&info) != 0)
+        return false;
+    return info.dwMajorVersion > 10 ||
+           (info.dwMajorVersion == 10 &&
+            (info.dwMinorVersion > 0 || info.dwBuildNumber >= 22621));
+}
+
+} // namespace
 #endif
 
 bool Style::windowsSidebarMaterialSupported()
 {
 #ifdef Q_OS_WIN
-    return QWK::isWin1122H2OrGreater();
+    return win11_22H2OrGreater();
 #else
     return false;
 #endif
