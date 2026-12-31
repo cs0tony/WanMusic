@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>WanMusic app icon</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1B232C"/>
+      <stop offset="1" stop-color="#0F1419"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.55" cy="0.42" r="0.55">
+      <stop offset="0" stop-color="#E0B420" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#E0B420" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="gold" gradientUnits="userSpaceOnUse" x1="512" y1="207" x2="512" y2="817">
+      <stop offset="0" stop-color="#EDC23A"/>
+      <stop offset="1" stop-color="#CC9A0C"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#glow)"/>
+  <rect x="101" y="101" width="822" height="822" rx="184" fill="none" stroke="#FFFFFF" stroke-opacity="0.07" stroke-width="2"/>
+
+  <!-- 符头:正圆实心 -->
+  <circle cx="426" cy="625" r="192" fill="url(#gold)"/>
+  <!-- 符干:竖直,右缘 x=618 与圆右极点 (618,625) 相切;顶部伸入弯管消除接缝 -->
+  <rect x="511" y="360" width="107" height="265" fill="url(#gold)"/>
+  <!-- 弯管:同心圆弧 R162(外) = rf55(内) + 杆粗 107;顶杠右端半圆,右极点 x=790 -->
+  <path d="M 511 369 A 162 162 0 0 1 673 207 L 736.5 207 A 53.5 53.5 0 0 1 736.5 314 L 673 314 A 55 55 0 0 0 618 369 Z" fill="url(#gold)"/>
+</svg>

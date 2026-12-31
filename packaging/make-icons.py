@@ -19,9 +19,14 @@
     ico     生成多尺寸 Windows .ico（16→256，≤128 用 32bpp BMP，256 用 PNG 压缩）。
     linux   生成 freedesktop hicolor 用的 PNG（16→512）。
     icon.png 由 all 一并生成（128px，关于页展示 / 非 macOS windowIcon 用）。
-    check   校验 resources/icon.png、icon.ico、icons/、app/icon.icns、托盘图标
-            （对 app/tray-glyph.png）是否完整、是否落后于设计稿。
-    all     macos（modern + legacy 画布）+ icns + tray + ico + linux + icon.png。
+    originicon.png 由 all 一并生成（1024 裁角版，MSIX / 资源兜底用）。
+    非 macOS 圆角：ico/linux/icon.png/originicon.png 统一使用近似 CSS
+    corner-shape: superellipse(1.2) 的连续曲率圆角。
+    check   校验 resources/icon.png、originicon.png、icon.ico、icons/、
+            app/icon.icns、托盘图标（对 app/tray-glyph.png）是否完整、是否
+            落后于设计稿，并校验圆角轮廓未回归。
+    all     macos（modern + legacy 画布）+ icns + tray + ico + linux +
+            icon.png + originicon.png。
 
     python3 packaging/make-icons.py all
     python3 packaging/make-icons.py check
@@ -39,7 +44,8 @@
     主体圆角半径 185.4px。铺满整张画布的图在旧系统的 Dock 里会比系统图标
     大约 24%（1024/824）。
 
-源图默认取 resources/originicon.png（设计原图），没有就用 resources/icon.png。
+源图默认取 resources/originicon-square.png（满幅无角方形设计稿，唯一设计源）。
+非 macOS 圆角：ico/linux/icon.png/originicon.png 统一使用局部超椭圆圆角。
 只有 Pillow 依赖；源图建议 >= 512×512，脚本只缩小不放大（modern 画布的瓷贴
 检测可以把 512px 源图的主体铺满 ≤512px 的任意档位，同样不放大）。
 """
@@ -48,6 +54,7 @@ from __future__ import annotations
 
 import argparse
 import io
+import math
 import os
 import shutil
 import struct
@@ -74,13 +81,23 @@ LINUX_SIZES = (16, 24, 32, 48, 64, 128, 256, 512)
 ICNS_SIZES = (16, 32, 64, 128, 256, 512)
 ICNS_MAX_SIZE = 512  # 源图只有 512px：跳过 icon_512x512@2x（1024）放大档
 
-# 托盘 template 图标：画布 16pt（@2x 32px），音符内容约占 75%
+# 托盘 template 图标：画布 16pt（@2x 32px），音符内容约占 72%
+# （略小于常规 75%,给上下留足呼吸空间,避免菜单栏里贴边产生裁切观感）
 TRAY_CANVAS = 16
-TRAY_CONTENT_RATIO = 0.75
+TRAY_CONTENT_RATIO = 0.72
 
-DEFAULT_SOURCES = (RESOURCES / "originicon.png", RESOURCES / "icon.png")
-# 托盘剪影源图：设计稿黑色标志的高分辨率渲染（纯黑 + alpha），与 originicon 同源生成
+# 满幅方形设计稿(无圆角):所有平台图标的唯一设计源
+SQUARE_SOURCE = RESOURCES / "originicon-square.png"
+# 裁角版 1024 通用图标(关于页/非 macOS windowIcon/MSIX),由方图 + G2 圆角派生
+ORIGINICON = RESOURCES / "originicon.png"
+DEFAULT_SOURCES = (SQUARE_SOURCE,)
+# 托盘剪影源图：设计稿黑色标志的高分辨率渲染（纯黑 + alpha），与方图同源生成
 DEFAULT_TRAY_GLYPH = RESOURCES / "app" / "tray-glyph.png"
+# CSS corner-shape: superellipse(1.2) 的曲线指数是 2**1.2；
+# border-radius 取画布约 28%，对角切深约 7.3%。指数 > 2 时接直边处曲率为零。
+SMOOTH_CORNER_K = 1.2
+SMOOTH_EXPONENT = 2 ** SMOOTH_CORNER_K
+SMOOTH_RADIUS = 288.0  # 相对 1024 画布
 
 # 设计稿改了但忘记重跑 icon 生成时，差异一般远大于这个值（0-255 的通道均值）
 STALE_THRESHOLD = 4.0
@@ -96,11 +113,13 @@ def pick_source(explicit: str | None) -> tuple[Image.Image, Path]:
             src = Image.open(path).convert("RGBA")
             if src.width != src.height:
                 raise SystemExit(f"错误：源图标必须是正方形，当前 {path} 是 {src.width}×{src.height}")
+            if src.getchannel("A").getextrema() != (255, 255):
+                raise SystemExit(f"错误：源图标必须是四角未裁切的完全不透明方图：{path}")
             print(f"源图标：{_rel(path)} ({src.width}×{src.height})")
             return src, path
     if explicit:
         raise SystemExit(f"错误：找不到源图标 {explicit}")
-    raise SystemExit("错误：找不到 resources/originicon.png 或 resources/icon.png")
+    raise SystemExit("错误：找不到 resources/originicon-square.png（满幅无角方形设计稿）")
 
 
 def _rel(path: Path) -> str:
@@ -197,6 +216,36 @@ def body_mask(size: int, radius: float, exponent: float, supersample: int = 4) -
     return mask.resize((size, size), Image.BOX)
 
 
+def _smooth_top_y(x: float, canvas: int, radius: float) -> float:
+    """局部超椭圆的上边界；中间是直边，两端由圆角接入。"""
+    edge_distance = min(x, canvas - x)
+    if edge_distance >= radius:
+        return 0.0
+    u = 1.0 - edge_distance / radius
+    return radius * (1.0 - (1.0 - u**SMOOTH_EXPONENT)**(1.0 / SMOOTH_EXPONENT))
+
+
+def smooth_corner_mask(size: int) -> Image.Image:
+    """接近 CSS superellipse(1.2) + 28% border-radius 的图标蒙版。"""
+    scale = 4
+    n = size * scale
+    radius = SMOOTH_RADIUS / CANVAS * n
+    m = Image.new("L", (n, n), 0)
+    d = ImageDraw.Draw(m)
+    # 以像素中心采样，再逐列镜像填充；避免 polygon 扫描规则造成左右差一列。
+    for x in range(n):
+        top = max(0, math.ceil(_smooth_top_y(x + 0.5, n, radius) - 0.5))
+        d.line((x, top, x, n - 1 - top), fill=255)
+    return m.resize((size, size), Image.BOX)
+
+
+def with_smooth_corners(art: Image.Image) -> Image.Image:
+    """为方形位图套 G2 平滑圆角(用于 ico/linux/icon.png/originicon.png 等非 macOS 产物)。"""
+    art = art.copy()
+    art.putalpha(smooth_corner_mask(art.width))
+    return art
+
+
 def build_legacy_canvas(src: Image.Image, canvas: int, body: int, radius: float, exponent: float) -> Image.Image:
     """旧网格画布（Big Sur ～ 15）：居中主体 + 透明留白 + 自带圆角。"""
     if src.width < body:
@@ -240,14 +289,10 @@ def _ico_dib(img: Image.Image) -> bytes:
     return header + bytes(xor) + bytes(mask)
 
 
-def write_ico(img: Image.Image, out_path: Path, sizes) -> list[tuple[int, str, int]]:
+def write_ico(frames: list[tuple[int, Image.Image]], out_path: Path) -> list[tuple[int, str, int]]:
     """写多尺寸 ICO：<=128 用 BMP（兼容性最好），256 用 PNG（体积小）。"""
     payloads: list[tuple[int, bytes, str]] = []
-    for size in sorted(set(sizes)):
-        if size > img.width:
-            print(f"跳过 {size}px：源图只有 {img.width}px", file=sys.stderr)
-            continue
-        frame = img.resize((size, size), Image.LANCZOS)
+    for size, frame in sorted(frames):
         if size >= 256:
             buf = io.BytesIO()
             frame.save(buf, "PNG")
@@ -335,7 +380,9 @@ def load_tray_glyph(path: Path) -> Image.Image:
 def _compose_tray(glyph: Image.Image, canvas: int, ratio: float, scale: int) -> Image.Image:
     size = canvas * scale
     art = glyph.copy()
-    art.thumbnail((round(size * ratio),) * 2, Image.LANCZOS)
+    # 缩放目标取偶数:内容尺寸为偶数时,32 画布的整除居中上下/左右余量必然对称,
+    # 不会出现某一侧差 1px 被贴边的观感
+    art.thumbnail((round(size * ratio) // 2 * 2,) * 2, Image.LANCZOS)
     out = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     out.alpha_composite(art, ((size - art.width) // 2, (size - art.height) // 2))
     return out
@@ -354,26 +401,47 @@ def generate_tray(glyph: Image.Image, outdir: Path, base_name: str,
     return f"{_rel(outdir)}/{{{','.join(made)}}}（{canvas}pt @{1,2}x，纯黑 + alpha）"
 
 
-def generate_app_icon(src: Image.Image, out: Path, size: int = 128) -> str:
-    """应用内嵌通用图标（关于页展示 / 非 macOS windowIcon）：设计稿等比缩小。"""
+def generate_app_icon(square: Image.Image, out: Path, size: int = 128) -> str:
+    """应用内嵌通用图标（关于页/非 macOS windowIcon）：方图缩放 + G2 平滑圆角。"""
     out.parent.mkdir(parents=True, exist_ok=True)
-    src.resize((size, size), Image.LANCZOS).save(out, "PNG", optimize=True)
+    art = square.resize((size, size), Image.LANCZOS)
+    art.putalpha(smooth_corner_mask(size))
+    art.save(out, "PNG", optimize=True)
     return f"{_rel(out)}: {size}×{size}"
 
 
-def generate_ico(src: Image.Image, out: Path, sizes) -> str:
-    info = write_ico(src, out, sizes)
+def generate_ico(square: Image.Image, out: Path, sizes) -> str:
+    frames = []
+    for size in sorted(set(sizes)):
+        if size > square.width:
+            print(f"跳过 {size}px：源图只有 {square.width}px", file=sys.stderr)
+            continue
+        frame = square.resize((size, size), Image.LANCZOS)
+        frame.putalpha(smooth_corner_mask(size))
+        frames.append((size, frame))
+    info = write_ico(frames, out)
     return f"{_rel(out)}: {len(info)} 档 -> " + ", ".join(f"{s}px/{k}" for s, k, _ in info)
 
 
-def generate_linux(src: Image.Image, outdir: Path) -> str:
+def generate_originicon(square: Image.Image, out: Path) -> str:
+    """裁角版 1024 通用图标 originicon.png（关于页/非 macOS windowIcon/MSIX）。"""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    art = square.copy()
+    art.putalpha(smooth_corner_mask(art.width))
+    art.save(out, "PNG", optimize=True)
+    return f"{_rel(out)}: {art.width}×{art.height}（G2 平滑圆角）"
+
+
+def generate_linux(square: Image.Image, outdir: Path) -> str:
     outdir.mkdir(parents=True, exist_ok=True)
     done = []
     for size in LINUX_SIZES:
-        if size > src.width:
-            print(f"跳过 {size}px：源图只有 {src.width}px", file=sys.stderr)
+        if size > square.width:
+            print(f"跳过 {size}px：源图只有 {square.width}px", file=sys.stderr)
             continue
-        src.resize((size, size), Image.LANCZOS).save(outdir / f"{size}.png", "PNG", optimize=True)
+        art = square.resize((size, size), Image.LANCZOS)
+        art.putalpha(smooth_corner_mask(size))
+        art.save(outdir / f"{size}.png", "PNG", optimize=True)
         done.append(size)
     return f"{_rel(outdir)}/{{{','.join(str(s) for s in done)}}}.png"
 
@@ -385,6 +453,18 @@ def cmd_check(args: argparse.Namespace) -> int:
     src, src_path = pick_source(args.source)
     problems: list[str] = []
     warnings: list[str] = []
+
+    def smooth_ref(size: int) -> Image.Image:
+        """校验参照:方图缩放 + G2 平滑圆角(与生成路径完全一致)。"""
+        ref = src.resize((size, size), Image.LANCZOS)
+        ref.putalpha(smooth_corner_mask(size))
+        return ref
+
+    # 资源比对只能证明图标用了当前遮罩；另验圆角能与直边连续相接。
+    if SMOOTH_EXPONENT <= 2:
+        problems.append("平滑圆角指数必须大于 2，才能保证接直边处曲率为零")
+    if not 0 < SMOOTH_RADIUS <= CANVAS / 2:
+        problems.append("平滑圆角半径必须在画布半边长以内")
 
     ico_path = RESOURCES / "icon.ico"
     if not ico_path.is_file():
@@ -398,7 +478,7 @@ def cmd_check(args: argparse.Namespace) -> int:
         for size in sorted(want & have):
             ico.size = (size, size)
             ico.load()
-            diff = _mean_diff(ico.convert("RGBA"), src.resize((size, size), Image.LANCZOS))
+            diff = _mean_diff(ico.convert("RGBA"), smooth_ref(size))
             if diff > STALE_THRESHOLD:
                 warnings.append(f"icon.ico {size}px 与设计稿差异 {diff:.1f}")
 
@@ -411,7 +491,7 @@ def cmd_check(args: argparse.Namespace) -> int:
         if im.size != (size, size):
             problems.append(f"resources/icons/{size}.png 尺寸是 {im.size[0]}×{im.size[1]}")
             continue
-        diff = _mean_diff(im, src.resize((size, size), Image.LANCZOS))
+        diff = _mean_diff(im, smooth_ref(size))
         if diff > STALE_THRESHOLD:
             warnings.append(f"resources/icons/{size}.png 与设计稿差异 {diff:.1f}")
 
@@ -423,9 +503,33 @@ def cmd_check(args: argparse.Namespace) -> int:
         if im.size != (128, 128):
             problems.append(f"resources/icon.png 尺寸是 {im.size[0]}×{im.size[1]}")
         else:
-            diff = _mean_diff(im, src.resize((128, 128), Image.LANCZOS))
+            diff = _mean_diff(im, smooth_ref(128))
             if diff > STALE_THRESHOLD:
                 warnings.append(f"resources/icon.png 与设计稿差异 {diff:.1f}")
+
+    # 裁角版通用图标：与方图派生结果一致，且轮廓对称、切深正确。
+    originicon_path = RESOURCES / "originicon.png"
+    if not originicon_path.is_file():
+        problems.append("缺少 resources/originicon.png")
+    else:
+        oi = Image.open(originicon_path).convert("RGBA")
+        diff = _mean_diff(oi, smooth_ref(oi.width))
+        if diff > STALE_THRESHOLD:
+            warnings.append(f"resources/originicon.png 与设计稿差异 {diff:.1f}")
+        am = oi.getchannel("A")
+        for name, flip in (("左右", Image.Transpose.FLIP_LEFT_RIGHT),
+                           ("上下", Image.Transpose.FLIP_TOP_BOTTOM)):
+            if ImageChops.difference(am, am.transpose(flip)).getbbox():
+                problems.append(f"resources/originicon.png 圆角{name}不对称")
+        sp = am.load()
+        depth = next((d for d in range(min(oi.size) // 2) if sp[d, d] > 100), None)
+        if depth is None:
+            problems.append("resources/originicon.png 角部形状异常(对角线无实体像素)")
+        else:
+            want_depth = SMOOTH_RADIUS * oi.width / CANVAS * (1 - 2 ** (-1 / SMOOTH_EXPONENT))
+            if abs(depth - want_depth) > 5:
+                warnings.append(f"originicon.png 圆角切深 {depth}px(期望 ≈{want_depth:.0f}px),"
+                                "圆角形状可能回归")
 
     icns_path = RESOURCES / "app" / "icon.icns"
     if not icns_path.is_file():
@@ -508,7 +612,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("macos", help="合成 macOS 画布 PNG（modern=26+ 全出血 / legacy=旧网格留白圆角）")
     p.add_argument("--style", choices=("modern", "legacy"), default="modern")
-    p.add_argument("--source", help="方形源图标（默认 resources/originicon.png → icon.png）")
+    p.add_argument("--source", help="满幅不透明方形源图（默认 resources/originicon-square.png）")
     p.add_argument("--out", help="默认 resources/app/icon-macos-canvas-<style>.png")
     p.add_argument("--canvas", type=int, default=512, help="画布边长（默认 512）")
     p.add_argument("--body", type=int, default=None, help="legacy 主体边长（默认 canvas*824/1024）")
@@ -558,21 +662,22 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "all":
-        src, _ = pick_source(args.source)
+        square, _ = pick_source(args.source)
+        print("已生成 " + generate_originicon(square, ORIGINICON))
         for style in ("modern", "legacy"):
             canvas = 512
             body = round(canvas * BODY / CANVAS)
             print("已生成 " + generate_macos(
-                src, RESOURCES / "app" / f"icon-macos-canvas-{style}.png",
+                square, RESOURCES / "app" / f"icon-macos-canvas-{style}.png",
                 style, canvas, body, RADIUS * body / BODY, EXPONENT))
         try:
-            print("已生成 " + generate_icns(src, RESOURCES / "app" / "icon.icns", ICNS_MAX_SIZE))
+            print("已生成 " + generate_icns(square, RESOURCES / "app" / "icon.icns", ICNS_MAX_SIZE))
         except SystemExit as exc:  # 非 macOS 平台没有 sips/iconutil，跳过
             print(f"跳过 icns：{exc}", file=sys.stderr)
         print("已生成 " + generate_tray(load_tray_glyph(DEFAULT_TRAY_GLYPH), RESOURCES, "tray-icon"))
-        print("已生成 " + generate_ico(src, RESOURCES / "icon.ico", ICO_SIZES))
-        print("已生成 " + generate_linux(src, RESOURCES / "icons"))
-        print("已生成 " + generate_app_icon(src, RESOURCES / "icon.png"))
+        print("已生成 " + generate_ico(square, RESOURCES / "icon.ico", ICO_SIZES))
+        print("已生成 " + generate_linux(square, RESOURCES / "icons"))
+        print("已生成 " + generate_app_icon(square, RESOURCES / "icon.png"))
         return 0
 
     if args.cmd == "tray":
