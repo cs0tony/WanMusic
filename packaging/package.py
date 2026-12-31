@@ -103,6 +103,23 @@ def qml_sources(stage):
     return scan
 
 
+def thin_macos_binaries(contents, arch):
+    """Keep only the target architecture in the staged app, before signing."""
+    for binary in contents.rglob('*'):
+        if binary.is_symlink() or not binary.is_file():
+            continue
+        # Framework binaries have no extension. Identify universal and thin Mach-O files by magic.
+        with binary.open('rb') as source:
+            magic = source.read(4)
+        if magic in (b'\xca\xfe\xba\xbe', b'\xca\xfe\xba\xbf'):
+            run('lipo', binary, '-thin', arch, '-output', binary)
+        elif magic not in (b'\xcf\xfa\xed\xfe', b'\xce\xfa\xed\xfe'):
+            continue
+        actual = output('lipo', binary, '-archs')
+        if actual != arch:
+            raise RuntimeError(f'Expected only {arch} in {binary}, got {actual}')
+
+
 def macos(build, qt, stage, dest, ver):
     image_root = stage / 'image'
     app = image_root / 'WanMusic.app'
@@ -136,8 +153,9 @@ def macos(build, qt, stage, dest, ver):
         require(contents / 'Frameworks' / (framework + '.framework') / framework)
     if not (contents / 'Resources/qml/QtQuick').is_dir():
         raise RuntimeError('Qt Quick modules missing')
+    arch = platform.machine()
+    thin_macos_binaries(contents, arch)
     for exe in (host, binaries / 'WanMusic'):
-        run('lipo', exe, '-verify_arch', platform.machine())
         linked = output('otool', '-L', exe).splitlines()[1:]
         for dependency in linked:
             path = dependency.strip().split(' (')[0]
@@ -149,7 +167,7 @@ def macos(build, qt, stage, dest, ver):
     run('codesign', '--verify', '--deep', '--strict', app)
     smoke(binaries, qt=qt)
     (image_root / 'Applications').symlink_to('/Applications', target_is_directory=True)
-    dmg = dest / f'WanMusic-{ver}-macos-{platform.machine()}.dmg'
+    dmg = dest / f'WanMusic-{ver}-macos-{arch}.dmg'
     run('hdiutil', 'create', '-format', 'UDZO', '-volname', 'WanMusic', '-srcfolder', image_root, dmg)
     run('hdiutil', 'verify', dmg)
     return dmg
