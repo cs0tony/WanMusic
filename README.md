@@ -35,7 +35,7 @@ WanMusic 是一款桌面音乐播放器，支持 macOS、Windows 和 Linux。你
 
 ## 从源码构建
 
-准备 C++20 编译器、CMake 3.22 或以上、Ninja 和 Qt 6.11 或以上。参考构建使用 Qt 6.12.1。除 Qt Base 和 Declarative 外，需要 Multimedia、Shader Tools 和 Qt 5 Compatibility。请确保工具链能找到 FFmpeg、zlib、OpenSSL Crypto，并将目标 Qt 的 `bin` 目录加入 PATH。
+准备 C++20 编译器、CMake 3.22 或以上、Ninja 和 Qt 6.11 或以上。参考构建使用 Qt 6.12.1。除 Qt Base 和 Declarative 外，需要 Multimedia、Shader Tools 和 Qt 5 Compatibility。请确保工具链能找到 FFmpeg、zlib、OpenSSL Crypto，并将目标 Qt 的 `bin` 目录加入 PATH。各平台的安装步骤见[开发环境准备](docs/DEV_SETUP.md)。
 
 ```sh
 qt-cmake -S . -B build/local -G Ninja -DCMAKE_BUILD_TYPE=Release -DWANMUSIC_ENABLE_LTO=OFF
