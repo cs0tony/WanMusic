@@ -83,10 +83,13 @@ ShellWindow::ShellWindow(QWidget *parent)
 {
     setWindowTitle(QStringLiteral("WanMusic — Widgets Shell"));
     resize(1140, 760);
-#ifdef Q_OS_MACOS
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
     // 透明缓冲区必须在 QWK 创建原生句柄前申请。无材质时仍按 QSS 画实底。
-    if (QGuiApplication::platformName() == QLatin1String("cocoa")
-        && !Config::instance()->noWindowKit())
+    // Windows 上窗口常驻歌词 QQuickWidget，整窗走 RHI 交换链合成；不透明
+    // 窗口的交换链（DXGI_ALPHA_MODE_IGNORE）会丢弃 alpha，侧栏让出的区域
+    // 无法透出 Mica/Acrylic，只会呈现黑色。半透明窗口由 DComp 以预乘
+    // alpha 提交，系统材质才能在侧栏让出的区域显示。
+    if (!Config::instance()->noWindowKit() && nativeWindowPlatform())
         setAttribute(Qt::WA_TranslucentBackground);
 #endif
     m_localMode = Config::instance()->libraryMode() != QLatin1String("source")
@@ -748,9 +751,17 @@ void ShellWindow::attachWindowChrome()
         m_windowAgent->setSystemButton(QWK::WindowAgentBase::Close, b);
 #ifdef Q_OS_WIN
     connect(QWTheme::instance(), &QWTheme::changed, this, [this] {
-        if (m_windowAgent)
+        if (!m_windowAgent)
+            return;
+        // 切主题后不能当场重挂：随后的调色板/样式处理会把刚写入的深浅标记
+        // 覆盖掉（症状：切材质能变深、切主题不行）。把深浅标记与材质重挂
+        // 一起排队到主题流水线落定之后，让标记的写入最后生效。
+        m_windowsSidebarApplied = -1;
+        QTimer::singleShot(0, this, [this] {
             m_windowAgent->setWindowAttribute(QStringLiteral("dark-mode"),
                                                QWTheme::instance()->dark());
+            syncWindowsSidebarMaterial();
+        });
     });
     m_windowAgent->setWindowAttribute(QStringLiteral("dark-mode"),
                                        QWTheme::instance()->dark());

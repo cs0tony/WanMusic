@@ -1159,16 +1159,17 @@ namespace QWK {
             }
 
             BOOL enable = attribute.toBool();
-            if (isWin101903OrGreater()) {
-                apis.pSetPreferredAppMode(enable ? PAM_AUTO : PAM_DEFAULT);
-            } else {
+            if (!isWin101903OrGreater()) {
                 apis.pAllowDarkModeForApp(enable);
             }
+            // WanMusic: 只设置 per-window 的 IMMERSIVE_DARK_MODE，不再调用
+            // SetPreferredAppMode / FlushMenuThemes。受控实验证实 Mica/Acrylic
+            // 的深浅变体完全由窗口级 IMMERSIVE_DARK_MODE 决定；进程级 PAM
+            // 只影响 UxTheme 菜单/对话框配色，而应用的深浅色已自行解析
+            // （含"跟随系统"），无需再让进程级主题跟随系统。
             const auto attr = isWin1020H1OrGreater() ? _DWMWA_USE_IMMERSIVE_DARK_MODE
                                                      : _DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1;
             apis.pDwmSetWindowAttribute(hwnd, attr, &enable, sizeof(enable));
-
-            apis.pFlushMenuThemes();
             return true;
         }
 
