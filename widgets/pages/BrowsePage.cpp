@@ -185,6 +185,7 @@ protected:
         p.setPen(t->color(QWTheme::Role::Ink2));
         p.drawText(rect().adjusted(0, 0, -12, 0), Qt::AlignRight | Qt::AlignVCenter,
                    QWIcon::glyph(QStringLiteral("play")));
+        m_tips.add(QRect(width() - 36, (height() - 32) / 2, 32, 32), tr("播放电台"));
     }
 
 private:

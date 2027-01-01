@@ -7,6 +7,7 @@
 #include "AppFont.h"
 #include "AppSettings.h"
 #include "Config.h"
+#include "QWToolTip.h"
 #include "audio/AudioEngine.h"
 #include "playback/Playback.h"
 
@@ -19,6 +20,7 @@
 #include <QEvent>
 #include <QFontMetrics>
 #include <QGuiApplication>
+#include <QHelpEvent>
 #include <QHideEvent>
 #include <QImageReader>
 #include <QMouseEvent>
@@ -91,6 +93,7 @@ DesktopMiniPlayerWindow::DesktopMiniPlayerWindow(QWidget *parent)
     setWindowTitle(QStringLiteral("WanMusic 桌面播放器"));
     setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
     setAttribute(Qt::WA_TranslucentBackground);
+    setAttribute(Qt::WA_AlwaysShowToolTips);
 #if defined(Q_OS_MACOS)
     setAttribute(Qt::WA_MacAlwaysShowToolWindow, true);
 #endif
@@ -820,6 +823,22 @@ void DesktopMiniPlayerWindow::closeEvent(QCloseEvent *event)
 
 bool DesktopMiniPlayerWindow::event(QEvent *event)
 {
+    if (event->type() == QEvent::ToolTip && m_playback) {
+        auto *help = static_cast<QHelpEvent *>(event);
+        const auto button = controlButtonAt(help->pos());
+        QString text;
+        switch (button) {
+        case ButtonCycle: text = m_playback->cycleTip(); break;
+        case ButtonPrevious: text = tr("上一首"); break;
+        case ButtonPlayPause: text = m_playback->inplay() ? tr("暂停") : tr("播放"); break;
+        case ButtonNext: text = tr("下一首"); break;
+        case ButtonPinTop: text = m_topWindow ? tr("取消置顶") : tr("置顶"); break;
+        case ButtonClose: text = tr("关闭桌面播放器"); break;
+        case ButtonNone: break;
+        }
+        QWToolTip::showForRect(this, controlButtonRect(button), text, help->globalPos());
+        return true;
+    }
     if (event->type() == QEvent::DevicePixelRatioChange) {
         invalidateCoverCache();
         update();

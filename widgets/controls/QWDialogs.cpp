@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "QWDialogs.h"
-#include "QWIcon.h"
 
 #include "QWElidedLabel.h"
 #include "QWOverlayScrollBar.h"
@@ -524,42 +523,6 @@ void QWTip::paintEvent(QPaintEvent *)
 }
 
 // ------------------------------------------------------------- QWMenuUtil
-
-void QWMenuUtil::styleTrackMenu(QMenu *menu)
-{
-    menu->setStyleSheet(QStringLiteral(
-        "QMenu { icon-size: 28px; } QMenu::item { padding: 3px 22px 3px 10px; }"));
-}
-
-QIcon QWMenuUtil::trackIcon(const QString &name)
-{
-    // QMenu 将图标列贴在选中底色左缘，固定一圈透明留白让两侧间距对称。
-    const auto ink = QWTheme::instance()->color(QWTheme::Role::BubbleInk);
-    const auto glyph = QWIcon::glyphIcon(name, ink, 18);
-    QIcon icon;
-    for (int scale : {1, 2}) {
-        QPixmap pm(28 * scale, 28 * scale);
-        pm.setDevicePixelRatio(scale);
-        pm.fill(Qt::transparent);
-        QPainter painter(&pm);
-        glyph.paint(&painter, QRect(5, 5, 18, 18));
-        painter.end();
-        icon.addPixmap(pm);
-    }
-    return icon;
-}
-
-void QWMenuUtil::popupClamped(QMenu *menu, const QPoint &globalPos)
-{
-    QPoint pos = globalPos;
-    if (const QScreen *screen = QGuiApplication::screenAt(globalPos)) {
-        const QRect av = screen->availableGeometry();
-        const QSize size = menu->sizeHint();
-        pos.setX(qBound(av.left() + 4, pos.x(), av.right() - size.width() - 4));
-        pos.setY(qBound(av.top() + 4, pos.y(), av.bottom() - size.height() - 4));
-    }
-    menu->popup(pos);
-}
 
 QAction *QWMenuUtil::execClamped(QMenu *menu, const QPoint &globalPos)
 {

@@ -33,7 +33,8 @@ public:
     void setContent(QWidget *content);
     QWidget *content() const { return m_content; }
 
-    void setAnchor(QWidget *anchor);
+    // 可按控件内的局部区域定位，例如右键点击的一个点。
+    void setAnchor(QWidget *anchor, const QRect &localRect = {});
     QWidget *anchor() const { return m_anchor.data(); }
 
     void setPreferredEdge(Edge edge) { m_edge = edge; }
@@ -77,6 +78,7 @@ signals:
     void closed();   // 任何途径关闭（Esc/外点/宿主/程序化）后发
 
 protected:
+    QRect anchorAvailableGeometry() const;
     QPoint anchoredPosition() const;   // 供子类在最终锚点上叠加滑动动画
     void paintEvent(QPaintEvent *event) override;
     void paintShadowAndBubble(QPainter *p, const QWTheme *theme, const QRectF &bubble);
@@ -109,6 +111,7 @@ private:
     enum class Phase { Idle, Entering, Exiting };
     ActivateMode m_mode;
     QPointer<QWidget> m_anchor;
+    QRect m_anchorRect;
     QWidget *m_content = nullptr;
     Edge m_edge = Edge::Below;
     Qt::Alignment m_align = Qt::AlignLeft;

@@ -15,6 +15,9 @@ AbstractButton {
     property string iconFontFamily: Fonts.icon    // 图标字体
     property string tipText: ""                // 鼠标悬停提示文字（为空则不显示）
     readonly property bool tipEnabled: tipText !== ""
+    hoverEnabled: true
+    onHoveredChanged: Options.updateButtonTip(root, hovered ? tipText : "")
+    onTipTextChanged: if (hovered) Options.updateButtonTip(root, tipText)
 
     // ==== 样式 ====
     property color iconColor: Theme.textColor
@@ -31,22 +34,6 @@ AbstractButton {
     implicitHeight: 40
     implicitWidth: 40
 
-    onHoveredChanged: {
-        if(hovered && tipEnabled) {
-            Options.mainTip.parent = root;
-            Options.mainTip.text = root.tipText;
-            Options.mainTip.visible = true;
-        } else {
-            Options.mainTip.visible = false;
-        }
-    }
-
-    // 悬停期间 tipText 变化（如播放模式按钮点击切换后）立即刷新气泡文案
-    onTipTextChanged: {
-        if(hovered && tipEnabled)
-            Options.mainTip.text = tipText
-    }
-    
     background: Rectangle {
         width: root.width
         height: root.height

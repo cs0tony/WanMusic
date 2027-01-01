@@ -214,12 +214,12 @@ void runWd57Checks(ShellWindow *shell, const QString &out)
     check("local-play", waitForUi([&] { return pb->musicHash() == saved && pb->musicSource() == -1 && pb->isLoaded(); })
           && shot("downloaded"));
     click(songs, 0, 1);
-    auto *popup = songs->findChild<QMenu *>();
-    if (!check("local-menu", popup && popup->isVisible() && popup->actions().size() == 4))
+    auto *popup = TrackMenuProbe::active();
+    if (!check("local-menu", popup && popup->menu()->count() == 4
+               && popup->menu()->item(3)->title() == "删除文件"))
         return;
-    popup->actions().last()->trigger();
-    popup->close();
-    if (!check("file-confirm", action("取消") && action("删除")))
+    if (!check("file-confirm", TrackMenuProbe::select(popup, "删除文件")
+               && action("取消") && action("删除")))
         return;
     action("取消")->click();
     check("cancel-file-delete", QFileInfo::exists(saved));

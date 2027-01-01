@@ -5,6 +5,7 @@
 #include "AppFont.h"
 #include "PageKit.h"
 #include "QWDialogs.h"
+#include "QWContextMenu.h"
 #include "QWEmptyState.h"
 #include "QWIcon.h"
 #include "QWToolTip.h"
@@ -211,19 +212,16 @@ void List::menu(const QModelIndex &index, const QPoint &point)
     if (!index.isValid())
         return;
     auto *popup = new QWContextMenu(this);
-    connect(popup, &QMenu::aboutToHide, popup, &QObject::deleteLater);
     for (const auto action : m_reader(index).menu) {
         if (action == NoAction)
             continue;
-        const auto icon = QWIcon::glyphIcon(tools[action].icon,
-                                           QWTheme::instance()->color(Role::Ink2), 17);
-        popup->addAction(icon, tools[action].label, this,
+        popup->addItem(tools[action].icon, tools[action].label,
             [this, item = QPersistentModelIndex(index), action] {
                 if (item.isValid() && m_reader(item).menu.contains(action))
                     m_handler(item, action);
             });
     }
-    QWMenuUtil::popupClamped(popup, point);
+    popup->popupAt(point);
 }
 
 void List::keyPressEvent(QKeyEvent *event)

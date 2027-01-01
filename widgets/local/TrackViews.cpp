@@ -107,6 +107,23 @@ public:
     {
         if (event->type() != QEvent::ToolTip || !index.isValid())
             return QStyledItemDelegate::helpEvent(event, view, opt, index);
+        for (int action = 0; action < kActionCount; ++action) {
+            const QRect box = TrackTableView::actionRect(action, opt.rect);
+            if (!box.contains(event->pos()))
+                continue;
+            QString tip;
+            switch (action) {
+            case kActionStar: tip = tr("收藏到收藏夹"); break;
+            case kActionLike:
+                tip = LocalFavoritesStore::instance()->isLocalLiked(rowOf(index).path)
+                    ? tr("从我喜欢的移除") : tr("添加到我喜欢的");
+                break;
+            case kActionEnqueue: tip = tr("加入播放列表"); break;
+            case kActionFolder: tip = tr("打开所在文件夹"); break;
+            }
+            QWToolTip::showForRect(view->viewport(), box, tip, event->globalPos());
+            return true;
+        }
         for (int col = 0; col < 3; ++col) {
             const auto box = textRect(col, opt.rect);
             if (!box.contains(event->pos()))

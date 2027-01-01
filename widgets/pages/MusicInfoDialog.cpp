@@ -11,12 +11,14 @@
 #include "api/SourceCatalog.h"
 #include "cpp/MediaIdentity.h"
 #include "cpp/playback/Playback.h"
+#include "widgets/controls/QWContextMenu.h"
 #include "widgets/controls/QWElidedLabel.h"
 #include "widgets/controls/QWCoverBox.h"
 #include "widgets/controls/QWWidgets.h"
 #include "widgets/controls/QWIcon.h"
 #include "widgets/controls/QWLists.h"
 #include "widgets/controls/QWTheme.h"
+#include "widgets/controls/QWToolTip.h"
 
 #include <QAbstractListModel>
 #include <QBoxLayout>
@@ -25,7 +27,6 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListView>
-#include <QMenu>
 #include <QPointer>
 #include <QSet>
 #include <QStackedWidget>
@@ -181,6 +182,11 @@ public:
     static constexpr int bodyLeft = 54;
     static constexpr int bodyRight = 14;
 
+    static QRect likeRect(const QRect &row)
+    {
+        return {row.right() - 82, row.y() + 6, 82, 32};
+    }
+
     static PageKit::RowText authorField(const QStyleOptionViewItem &opt, const QModelIndex &idx)
     {
         QFont font = opt.font;
@@ -223,6 +229,13 @@ public:
     bool helpEvent(QHelpEvent *event, QAbstractItemView *view, const QStyleOptionViewItem &opt,
                    const QModelIndex &idx) override
     {
+        const QRect box = likeRect(opt.rect);
+        if (event->type() == QEvent::ToolTip && idx.isValid() && box.contains(event->pos())) {
+            const bool liked = idx.data(CommentModel::LikedRole).toBool();
+            QWToolTip::showForRect(view->viewport(), box, liked ? tr("取消点赞") : tr("点赞"),
+                                   event->globalPos());
+            return true;
+        }
         return authorField(opt, idx).help(event, view)
                || QAbstractItemDelegate::helpEvent(event, view, opt, idx);
     }
@@ -528,6 +541,7 @@ void MusicInfoDialog::buildCommentsTab()
     il->setContentsMargins(0, 0, 0, 0);
     il->setSpacing(8);
     m_input = new QLineEdit(m_inputRow);
+    QWContextMenu::installOn(m_input);
     m_sendBtn = QWButton::primary(QStringLiteral("发送"), m_inputRow);
     m_sendBtn->setIcon(QWIcon::iconPixmap(QStringLiteral("share"), Qt::white, 14));
     il->addWidget(m_input, 1);
@@ -555,7 +569,7 @@ void MusicInfoDialog::buildCommentsTab()
         // 右侧点赞热区命中才触发
         const QPoint pos = m_commentView->viewport()->mapFromGlobal(QCursor::pos());
         const QRect row = m_commentView->visualRect(idx);
-        if (QRect(row.right() - 82, row.y() + 6, 82, 32).contains(pos))
+        if (CommentDelegate::likeRect(row).contains(pos))
             toggleCommentLike(idx.row());
     });
     // 右键：自己的评论可删除（痕迹清理路径）
@@ -566,14 +580,12 @@ void MusicInfoDialog::buildCommentsTab()
                 if (!idx.isValid() || !idx.data(CommentModel::MineRole).toBool()
                     || !exports("deleteComment"))
                     return;
-                QWContextMenu menu(m_commentView);
-                // 菜单图标走 glyphIcon 位图（QMenu 文本系统字体，PUA 混排会乱字）
-                menu.addAction(QStringLiteral("删除这条评论"), this,
-                               [this, item = QPersistentModelIndex(idx)] { deleteComment(item.row()); })
-                    ->setIcon(QWIcon::glyphIcon(
-                        QStringLiteral("trash"),
-                        QWTheme::instance()->color(QWTheme::Role::Ink2), 16));
-                QWMenuUtil::execClamped(&menu, m_commentView->viewport()->mapToGlobal(pos));
+                auto *menu = new QWContextMenu(m_commentView);
+                menu->addItem("trash", tr("删除这条评论"), [this, item = QPersistentModelIndex(idx)] {
+                    if (item.isValid())
+                        deleteComment(item.row());
+                });
+                menu->popupAt(m_commentView->viewport()->mapToGlobal(pos));
             });
 }
 

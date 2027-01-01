@@ -4,6 +4,7 @@
 
 #include "QWPage.h"
 #include "LocalDialogs.h"
+#include "QWContextMenu.h"
 #include "QWDialogs.h"
 #include "QWEmptyState.h"
 #include "QWIcon.h"
@@ -22,7 +23,6 @@
 #include <QEvent>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -433,11 +433,8 @@ void FavoritesPage::rebuildChips()
                         folder.value(QStringLiteral("id")).toString();
                     const QString folderName =
                         folder.value(QStringLiteral("name")).toString();
-                    QWContextMenu menu(this);
-                    QAction *rename = menu.addAction(QStringLiteral("重命名"));
-                    QAction *del = menu.addAction(QStringLiteral("删除收藏夹"));
-                    QAction *picked = menu.exec(globalPos);
-                    if (picked == rename) {
+                    auto *menu = new QWContextMenu(this);
+                    menu->addItem("pencil", tr("重命名"), [this, folderId, folderName] {
                         LocalDialogs::inputText(QStringLiteral("重命名收藏夹"),
                             QStringLiteral("为收藏夹重新命名："), folderName,
                             [this, folderId](bool ok, const QString &text) {
@@ -451,7 +448,8 @@ void FavoritesPage::rebuildChips()
                                     QWTip::show(QStringLiteral("重命名失败：名称无效"
                                                     "或已存在"), 0);
                             });
-                    } else if (picked == del) {
+                    });
+                    menu->addItem("trash", tr("删除收藏夹"), [this, folderId, folderName] {
                         QWDialog::confirm(QStringLiteral("删除收藏夹"),
                             QStringLiteral("将删除收藏夹「%1」，其中的收藏会移回"
                                            "默认收藏夹，是否继续？").arg(folderName),
@@ -462,7 +460,8 @@ void FavoritesPage::rebuildChips()
                                 QWTip::show(QStringLiteral("已删除收藏夹「%1」，收藏已"
                                                 "移回默认收藏夹").arg(folderName), 1);
                             }, QStringLiteral("删除"), true);
-                    }
+                    });
+                    menu->popupAt(globalPos);
                 });
         chipLayout->addWidget(chip);
     }
@@ -491,22 +490,14 @@ void FavoritesPage::rebuildRows()
         connect(w, &SwipeRowWidget::removeRequested, this,
                 [this, row] { removeRow(row); });
         connect(w, &SwipeRowWidget::contextRequested, this,
-                [this, row](const QVariantMap &r, const QPoint &gp) {
-                    QWContextMenu menu(this);
-                    QAction *play = menu.addAction(QStringLiteral("立即播放"));
-                    QAction *next = menu.addAction(QStringLiteral("下一首播放"));
-                    QAction *enqueue = menu.addAction(QStringLiteral("加入播放列表"));
-                    menu.addSeparator();
-                    QAction *remove = menu.addAction(QStringLiteral("移出收藏"));
-                    QAction *picked = QWMenuUtil::execClamped(&menu, gp);
-                    if (picked == play)
-                        playRow(r);
-                    else if (picked == next)
-                        enqueueRow(r, true);
-                    else if (picked == enqueue)
-                        enqueueRow(r, false);
-                    else if (picked == remove)
-                        removeRow(r);
+                [this](const QVariantMap &r, const QPoint &gp) {
+                    auto *menu = new QWContextMenu(this);
+                    menu->addItem("play", tr("立即播放"), [this, r] { playRow(r); });
+                    menu->addItem("skip-forward", tr("下一首播放"), [this, r] { enqueueRow(r, true); });
+                    menu->addItem("list-plus", tr("加入播放列表"), [this, r] { enqueueRow(r, false); });
+                    menu->addSeparator();
+                    menu->addItem("trash", tr("移出收藏"), [this, r] { removeRow(r); });
+                    menu->popupAt(gp);
                 });
         m_rowsLayout->addWidget(w);
     }

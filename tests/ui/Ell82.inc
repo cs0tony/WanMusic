@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "widgets/pages/PageKit.h"
+#include <QToolButton>
 
 // Same row, different long fields. Verify both the normal hover delay and Qt Help events.
 static void checkElidedFields(QWidget *shell, const QString &dir)
@@ -30,6 +31,25 @@ static void checkElidedFields(QWidget *shell, const QString &dir)
         wait(30);
         return text.isEmpty() ? !tip() : tip() && tip()->accessibleName() == text;
     };
+    {
+        QWLineEdit input(shell);
+        input.setText("搜索");
+        input.show();
+        wait(50);
+        auto *clear = input.findChild<QToolButton *>();
+        check("clear-button", clear && reveal(clear, clear->rect().center(), "清空输入"));
+        QWButton play(QWButton::Variant::Icon, {}, shell);
+        play.setIconName("play");
+        play.setToolTip("播放");
+        play.show();
+        check("icon-button", reveal(&play, play.rect().center(), "播放"));
+        input.hide();
+        check("unrelated-hide", tip() && tip()->accessibleName() == "播放");
+        play.setToolTip("暂停");
+        check("icon-updated", tip() && tip()->accessibleName() == "暂停");
+        play.hide();
+        check("icon-hidden", !tip());
+    }
     const QString title = QStringLiteral("音乐标题").repeated(17);
     const QString artist = QStringLiteral("演出者").repeated(17);
     const QString album = QStringLiteral("专辑名称").repeated(17);
@@ -58,7 +78,13 @@ static void checkElidedFields(QWidget *shell, const QString &dir)
         move(vp, {403, 4});
         check("album-blank", !tip());
         check("short", reveal(vp, {100, 72}, {}));
-        check("toolbar", reveal(vp, {560, 27}, {}));
+        check("play-badge", reveal(vp, {20, 27}, "播放"));
+        const int star = vp->width() - 191;
+        check("toolbar-star", reveal(vp, {star, 27}, "收藏到收藏夹"));
+        check("toolbar-gap", reveal(vp, {star + 17, 27}, {}));
+        check("toolbar-heart", reveal(vp, {star + 34, 27}, "取消平台喜欢"));
+        check("toolbar-play", reveal(vp, {star + 68, 27}, "播放"));
+        check("toolbar-add", reveal(vp, {star + 102, 27}, "加入播放列表"));
         check("song-help", reveal(vp, {100, 18}, title));
         list.verticalScrollBar()->setValue(54);
         check("scroll", !tip());
@@ -67,6 +93,7 @@ static void checkElidedFields(QWidget *shell, const QString &dir)
         wait(50);
         check("column-title", reveal(vp, {120, 30}, title));
         check("column-artist", reveal(vp, {365, 30}, artist));
+        check("column-more", reveal(vp, {vp->width() - 230, 30}, "更多操作"));
     }
     check("owner-destroyed", !tip());
     {
@@ -82,6 +109,9 @@ static void checkElidedFields(QWidget *shell, const QString &dir)
         check("card-sub", reveal(&card, {15, 200}, artist));
         move(&card, {15, 30});
         check("cover-blank", !tip());
+        card.setLift(1.0);
+        wait(50);
+        check("cover-play", reveal(&card, {114, 117}, "播放"));
         card.setData({}, "不省略", "短名");
         wait(50);
         check("card-short", reveal(&card, {15, 166}, {}));

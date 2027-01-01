@@ -14,6 +14,7 @@
 #include "api/SourceCatalog.h"
 #include "cpp/playback/Playback.h"
 #include "widgets/local/FavoritePickerDialog.h"
+#include "widgets/controls/QWContextMenu.h"
 #include "widgets/controls/QWDialogs.h"
 #include "widgets/controls/QWIcon.h"
 #include "widgets/controls/QWTheme.h"
@@ -22,7 +23,6 @@
 #include <QCursor>
 #include <QEvent>
 #include <QHelpEvent>
-#include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -393,6 +393,28 @@ void SongListView::maybeShowRowTip()
     const QPoint pos = viewport()->mapFromGlobal(m_pointerGlobal);
     const QVariantMap row = rowAt(m_hover);
     const RowLayout layout(visualRect(m_hover), *this, true, row);
+    if (layout.badge.contains(pos)) {
+        QWToolTip::showForRect(viewport(), layout.badge, tr("播放"), m_pointerGlobal);
+        return;
+    }
+    for (int i = 0; i < 4; ++i) {
+        if (!layout.buttons[i].contains(pos))
+            continue;
+        QString tip;
+        switch (layout.actions[i]) {
+        case Star: tip = tr("收藏到收藏夹"); break;
+        case Heart:
+            tip = m_likedMode || m_heart.value(row.value("hash").toString()) == 1
+                ? tr("取消平台喜欢") : tr("加入平台喜欢");
+            break;
+        case Add: tip = tr("加入播放列表"); break;
+        case More: tip = tr("更多操作"); break;
+        case Play: tip = tr("播放"); break;
+        default: break;
+        }
+        QWToolTip::showForRect(viewport(), layout.buttons[i], tip, m_pointerGlobal);
+        return;
+    }
     if (layout.title.contains(pos)) {
         QFont f = textFont(font(), 13);
         f.setWeight(QFont::DemiBold);
@@ -669,63 +691,45 @@ void SongListView::openRowMenu(const QModelIndex &idx, const QPoint &globalPos)
     if (!m_likedMode && !m_heart.contains(trackId))
         lazyQueryHeart(trackId);
 
-    // 视口的直接子控件继承滚动区的透明底，菜单应与列表同属页面层。
-    QWContextMenu menu(this);
-    QWMenuUtil::styleTrackMenu(&menu);
-    menu.addAction(QStringLiteral("播放"), this, [this, row] {
+    auto *menu = new QWContextMenu(this);
+    menu->addItem("play", tr("播放"), [this, row] {
         SourceDownloads::remember(row.value("source").toInt(), row);
         emit playRequested(row);
-    })
-        ->setIcon(QWMenuUtil::trackIcon(QStringLiteral("play")));
-    menu.addAction(QStringLiteral("下一首播放"), this, [row] {
-                       SourceDownloads::remember(row.value("source").toInt(), row);
-                       Playback *pb = Playback::create(nullptr, nullptr);
-                       pb->playNext(row.value(QStringLiteral("title")).toString(),
-                                    row.value(QStringLiteral("hash")).toString(),
-                                    row.value(QStringLiteral("artist")).toString(),
-                                    row.value(QStringLiteral("source")).toInt(), row.value("cover").toString());
-                       QWTip::show(QStringLiteral("已设为下一首播放"), 1);
-                   })
-        ->setIcon(QWMenuUtil::trackIcon(QStringLiteral("skip-forward")));
-    menu.addAction(QStringLiteral("添加到列表"), this, [row] {
-                       SourceDownloads::remember(row.value("source").toInt(), row);
-                       Playback *pb = Playback::create(nullptr, nullptr);
-                       const bool ok = pb->enqueue(row.value(QStringLiteral("title")).toString(),
-                                                   row.value(QStringLiteral("hash")).toString(),
-                                                   row.value(QStringLiteral("artist")).toString(),
-                                                   row.value(QStringLiteral("source")).toInt(), row.value("cover").toString());
-                       QWTip::show(ok ? QStringLiteral("已加入播放列表")
-                                      : QStringLiteral("已在播放列表中"), 1);
-                   })
-        ->setIcon(QWMenuUtil::trackIcon(QStringLiteral("list-plus")));
-    menu.addSeparator();
+    });
+    menu->addItem("skip-forward", tr("下一首播放"), [row] {
+        SourceDownloads::remember(row.value("source").toInt(), row);
+        Playback *pb = Playback::create(nullptr, nullptr);
+        pb->playNext(row.value("title").toString(), row.value("hash").toString(),
+                     row.value("artist").toString(), row.value("source").toInt(), row.value("cover").toString());
+        QWTip::show(QStringLiteral("已设为下一首播放"), 1);
+    });
+    menu->addItem("list-plus", tr("添加到列表"), [row] {
+        SourceDownloads::remember(row.value("source").toInt(), row);
+        Playback *pb = Playback::create(nullptr, nullptr);
+        const bool ok = pb->enqueue(row.value("title").toString(), row.value("hash").toString(),
+                                    row.value("artist").toString(), row.value("source").toInt(),
+                                    row.value("cover").toString());
+        QWTip::show(ok ? QStringLiteral("已加入播放列表") : QStringLiteral("已在播放列表中"), 1);
+    });
+    menu->addSeparator();
     if (m_cloudAdd)
-        menu.addAction(QStringLiteral("加入云歌单"), this, [this, row] {
-                           CloudPlaylists::pickAndAdd(viewport(),
-                               QStringList{ row.value(QStringLiteral("hash")).toString() },
-                               effectiveSource(m_sourceId));
-                       })
-            ->setIcon(QWMenuUtil::trackIcon(QStringLiteral("list-music")));
+        menu->addItem("list-music", tr("加入云歌单"), [this, trackId] {
+            CloudPlaylists::pickAndAdd(viewport(), {trackId}, effectiveSource(m_sourceId));
+        });
     if (!m_cloudPlaylistId.isEmpty()) {
-        const int rowIdx = idx.row();
-        menu.addAction(QStringLiteral("从歌单移出"), this, [this, row] {
-                           CloudPlaylists::removeTracks(
-                               viewport(), m_cloudPlaylistId,
-                               QStringList{ row.value(QStringLiteral("hash")).toString() },
-                               QStringLiteral("已从歌单移出"));
-                       })
-            ->setIcon(QWMenuUtil::trackIcon(QStringLiteral("x")));
-        menu.addAction(QStringLiteral("上移"), this,
-                       [this, rowIdx] { emit cloudMoveRequested(rowIdx, rowIdx - 1); })
-            ->setIcon(QWMenuUtil::trackIcon(QStringLiteral("chevron-up")));
-        menu.addAction(QStringLiteral("下移"), this,
-                       [this, rowIdx] { emit cloudMoveRequested(rowIdx, rowIdx + 1); })
-            ->setIcon(QWMenuUtil::trackIcon(QStringLiteral("chevron-down")));
-        menu.addSeparator();
+        menu->addItem("x", tr("从歌单移出"), [this, id = m_cloudPlaylistId, trackId] {
+            CloudPlaylists::removeTracks(viewport(), id, {trackId}, tr("已从歌单移出"));
+        });
+        const auto move = [this, item = QPersistentModelIndex(idx), trackId](int delta) {
+            if (item.isValid() && rowAt(item).value("hash").toString() == trackId)
+                emit cloudMoveRequested(item.row(), item.row() + delta);
+        };
+        menu->addItem("chevron-up", tr("上移"), [move] { move(-1); });
+        menu->addItem("chevron-down", tr("下移"), [move] { move(1); });
+        menu->addSeparator();
     }
     const auto sourceId = effectiveSource(m_sourceId);
-    menu.addAction(QWMenuUtil::trackIcon("star"), tr("收藏到收藏夹"), this,
-                   [sourceId, row] { pickFavorite(sourceId, row); });
+    menu->addItem("star", tr("收藏到收藏夹"), [sourceId, row] { pickFavorite(sourceId, row); });
     const int fallback = sourceId.isEmpty() ? -1 : MediaIdentity::handle(sourceId);
     auto bindSource = [fallback](QVariantMap song) {
         if (song.value("source", -1).toInt() < 0 && fallback > 0) song["source"] = fallback;
@@ -733,12 +737,12 @@ void SongListView::openRowMenu(const QModelIndex &idx, const QPoint &globalPos)
     };
     const auto song = bindSource(row);
     if (SourceDownloads::available(song)) {
-        menu.addAction(QWMenuUtil::trackIcon("download"), "下载到本地", this,
+        menu->addItem("download", tr("下载到本地"),
                        [this, song] { SourceDownloads::enqueue(this, {song}); });
-        menu.addAction(QWMenuUtil::trackIcon("folder"), "另存为…", this,
+        menu->addItem("folder", tr("另存为…"),
                        [this, song] { SourceDownloads::enqueue(this, {song}, true); });
         if (model()->rowCount() > 1) {
-            menu.addAction(QWMenuUtil::trackIcon("list-music"), "下载当前列表", this, [this, bindSource] {
+            menu->addItem("list-music", tr("下载当前列表"), [this, bindSource] {
                 if (!model()) return;
                 QVariantList tracks;
                 for (int i = 0; i < model()->rowCount(); ++i)
@@ -747,11 +751,10 @@ void SongListView::openRowMenu(const QModelIndex &idx, const QPoint &globalPos)
             });
         }
     }
-    menu.addAction(QStringLiteral("歌曲信息"), this,
-                   [this, row] { CloudPlaylists::showSongInfo(viewport(), row); })
-        ->setIcon(QWMenuUtil::trackIcon(QStringLiteral("info")));
-
-    QWMenuUtil::execClamped(&menu, globalPos);
+    menu->addItem("info", tr("歌曲信息"), [this, row] {
+        CloudPlaylists::showSongInfo(viewport(), row);
+    });
+    menu->popupAt(globalPos);
 }
 
 // ------------------------------------------------------------- 绘制

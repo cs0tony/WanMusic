@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "Checks.h"
+#include "TrackMenuProbe.h"
 #include "cpp/FolderModel.h"
 #include "cpp/playback/Playback.h"
 #include "widgets/pages/PageKit.h"
@@ -299,28 +300,28 @@ void ShellWindow::runB6aDriver()
                 const auto pos = list->visualRect(list->model()->index(row, 0)).center();
                 auto *vp = list->viewport();
                 QContextMenuEvent e(QContextMenuEvent::Mouse, pos, vp->mapToGlobal(pos));
-                bool found = false;
-                QObject guard;
-                QTimer::singleShot(80, &guard, [&] {
-                    auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
-                    if (!menu)
-                        return;
-                    for (auto *action : menu->actions()) {
-                        if (!action->menu() || action->text() != "添加到我的歌单")
-                            continue;
-                        for (auto *target : action->menu()->actions()) {
-                            if (target->text() != label)
-                                continue;
-                            found = true;
-                            menu->close();
-                            target->trigger();
-                            return;
-                        }
-                    }
-                    menu->close();
-                });
                 QApplication::sendEvent(vp, &e);
-                return found;
+                QPointer<QWContextMenu> popup = TrackMenuProbe::active();
+                if (!popup)
+                    return false;
+                auto *menu = popup->menu();
+                for (int i = 0; i < menu->count(); ++i) {
+                    auto *item = menu->item(i);
+                    if (item->title() != "添加到我的歌单" || !item->isEnabled())
+                        continue;
+                    menu->setCurrentRow(i);
+                    QKeyEvent right(QEvent::KeyPress, Qt::Key_Right, Qt::NoModifier);
+                    QApplication::sendEvent(menu, &right);
+                    auto *child = TrackMenuProbe::active();
+                    if (!popup || !popup->isVisible() || !child || child->parentWidget() != popup.data())
+                        break;
+                    if (TrackMenuProbe::select(child, label) && (!popup || !popup->isVisible()))
+                        return true;
+                    break;
+                }
+                if (popup)
+                    popup->close();
+                return false;
             };
             const bool newList = context(0, "新建歌单…");
             check("new-playlist", newList);

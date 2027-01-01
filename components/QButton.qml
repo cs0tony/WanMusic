@@ -15,6 +15,9 @@ AbstractButton {
     property string iconCharacter: ""          // 图标字符
     property string iconFontFamily: Fonts.icon    // 图标字体
     property string tipText: ""                // 鼠标悬停提示文字（为空则不显示）
+    hoverEnabled: true
+    onHoveredChanged: Options.updateButtonTip(root, hovered ? tipText : "")
+    onTipTextChanged: if (hovered) Options.updateButtonTip(root, tipText)
 
     // ==== 样式 ====
     property color textColor: Theme.fontColor      // 文字颜色

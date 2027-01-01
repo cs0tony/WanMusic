@@ -31,6 +31,7 @@
 #include "local/FavoritesPage.h"
 #include "local/LocalLibraryPages.h"
 #include "../pages/settings/SettingsPage.h"
+#include "QWContextMenu.h"
 #include "QWDialogs.h"
 #include "QWIcon.h"
 #include "QWLists.h"
@@ -59,7 +60,6 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLinearGradient>
-#include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
@@ -778,21 +778,20 @@ void ShellWindow::onAccountRowClicked()
         return;
     }
     // 账号菜单提供账号详情和退出登录。
-    QMenu menu(m_accountRow);
-    QAction *info = menu.addAction(m_accountNickname.isEmpty()
-                                       ? QStringLiteral("账号信息")
-                                       : QStringLiteral("账号信息 · %1").arg(m_accountNickname));
-    menu.addSeparator();
-    QAction *out = menu.addAction(QStringLiteral("退出登录"));
-    if (QAction *picked = menu.exec(m_accountRow->mapToGlobal(
-            QPoint(0, -menu.sizeHint().height() - 4)));
-        picked == info) {
-        navigateTo(PageAccount);
-    } else if (picked == out && !sid.isEmpty()) {
-        qInfo().noquote() << QStringLiteral(
-            "[shell] account menu → signOut source=%1").arg(sid);
+    auto *menu = new QWContextMenu(m_accountRow);
+    const QString title = m_accountNickname.isEmpty()
+        ? tr("账号信息") : tr("账号信息 · %1").arg(m_accountNickname);
+    menu->addItem({}, title, [this] { navigateTo(PageAccount); });
+    menu->addSeparator();
+    menu->addItem({}, tr("退出登录"), [sid] {
+        if (sid.isEmpty())
+            return;
+        qInfo().noquote() << QStringLiteral("[shell] account menu → signOut source=%1").arg(sid);
         SourceCatalog::instance()->signOut(sid);
-    }
+    });
+    menu->setPreferredEdge(QWPopup::Edge::Above);
+    menu->setAnchorGap(4);
+    menu->popupAt(m_accountRow->mapToGlobal(QPoint()));
 }
 
 void ShellWindow::refreshAccountRow()

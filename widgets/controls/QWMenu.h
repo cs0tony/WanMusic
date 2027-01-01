@@ -8,6 +8,7 @@
 #include <QWidget>
 
 class QWListItem;
+class QWPopup;
 
 class QWMenu : public QWidget
 {
@@ -15,6 +16,8 @@ class QWMenu : public QWidget
 public:
     enum class Variant { Default, DropDown };
     explicit QWMenu(QWidget *parent = nullptr, Variant variant = Variant::Default);
+
+    static QWMenu *createDropDown(QWPopup *popup);
 
     // 追加条目（返回行可继续注入副文本/图标/尾注/操作钮；所有权归菜单）
     QWListItem *addItem(const QString &title, const QString &subtitle = QString());
@@ -30,6 +33,8 @@ public:
     void setMinimumContentWidth(int w);
     int minimumContentWidth() const { return m_minWidth; }
 
+    // 一次性长菜单在所有选项添加完后限制高度。
+    void limitHeight(int height);
     QSize sizeHint() const override;
 
 signals:

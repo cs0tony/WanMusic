@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "QWSpinBox.h"
+#include "QWContextMenu.h"
 #include "QWWheel.h"
 
 #include "AppFont.h"
 #include "QWTheme.h"
+#include "QWToolTip.h"
 
 #include <QEvent>
 #include <QFontMetrics>
+#include <QHelpEvent>
 #include <QRegularExpressionValidator>
 #include <QMouseEvent>
 #include <QPainter>
@@ -30,6 +33,7 @@ QWSpinBox::QWSpinBox(QWidget *parent)
     setCursor(Qt::PointingHandCursor);
 
     m_edit = new QLineEdit(this);
+    QWContextMenu::installOn(m_edit);
     // 数字输入字体钉文本主族（AppFont 链 lucide 居首时数字字形/度量失真）
     {
         QFont ef = font();
@@ -156,6 +160,20 @@ void QWSpinBox::paintEvent(QPaintEvent *)
         if (which > 0)
             p.drawLine(c.x(), c.y() - 4, c.x(), c.y() + 4);
     }
+}
+
+bool QWSpinBox::event(QEvent *event)
+{
+    if (event->type() == QEvent::ToolTip) {
+        auto *help = static_cast<QHelpEvent *>(event);
+        const bool plus = plusRect().contains(help->pos());
+        if (plus || minusRect().contains(help->pos())) {
+            QWToolTip::showForRect(this, plus ? plusRect() : minusRect(),
+                                   plus ? tr("增加") : tr("减少"), help->globalPos());
+            return true;
+        }
+    }
+    return QWidget::event(event);
 }
 
 void QWSpinBox::wheelEvent(QWheelEvent *event)

@@ -10,6 +10,7 @@
 #include "../pages/SourceDownloads.h"
 #include "api/MusicApiService.h"
 #include <QWheelEvent>
+#include "QWContextMenu.h"
 #include "QWDialogs.h"
 #include "QWIcon.h"
 #include "QWListItem.h"
@@ -33,7 +34,6 @@
 #include <QContextMenuEvent>
 #include <QFontMetrics>
 #include <QHBoxLayout>
-#include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QVariantAnimation>
@@ -144,6 +144,7 @@ void PlayBarWidget::buildUi()
     connect(m_cover, &QWCoverBox::clicked, this, &PlayBarWidget::toggleLyricsRequested);
     m_cover->setHoverToggleEnabled(true);
     m_cover->setHoverIconName(QLatin1String(kIconLyricExpand));
+    m_cover->setToolTip(tr("展开歌词"));
 
     auto *meta = new QWidget(this);
     auto *metaLayout = new QVBoxLayout(meta);
@@ -349,10 +350,13 @@ void PlayBarWidget::bindPlayback()
         m_heartOn = liked;
         m_heart->setChecked(liked);
     });
-    connect(m_pb, &Playback::inplayChanged, this, [this] {
-        m_playToggle->setIconName(m_pb->inplay() ? kIconPause : kIconPlay);
-    });
-    m_playToggle->setIconName(m_pb->inplay() ? kIconPause : kIconPlay);
+    const auto syncPlayToggle = [this] {
+        const bool playing = m_pb->inplay();
+        m_playToggle->setIconName(playing ? kIconPause : kIconPlay);
+        m_playToggle->setToolTip(playing ? tr("暂停") : tr("播放"));
+    };
+    connect(m_pb, &Playback::inplayChanged, this, syncPlayToggle);
+    syncPlayToggle();
 
     // 曲目切换后重新读取喜欢状态和封面。
     const auto trackChanged = [this] { onTrackChanged(); };
@@ -477,6 +481,7 @@ void PlayBarWidget::setLyricPageOpen(bool open)
 
     m_cover->setHoverIconName(open ? QLatin1String(kIconLyricCollapse)
                                    : QLatin1String(kIconLyricExpand));
+    m_cover->setToolTip(open ? tr("收起歌词") : tr("展开歌词"));
 }
 
 void PlayBarWidget::refreshVolumeUi()
@@ -652,49 +657,47 @@ void PlayBarWidget::metaContextMenu(const QPoint &globalPos)
     const auto *store = LocalFavoritesStore::instance();
     const bool saved = source < 0 ? store->isLocalFavorite(hash)
                                   : store->isFavorite(MediaIdentity::providerId(source), hash);
-    QWContextMenu menu(this);
-    QWMenuUtil::styleTrackMenu(&menu);
-    auto item = [&](const QString &icon, const QString &label) {
-        return menu.addAction(QWMenuUtil::trackIcon(icon), label);
+    auto *menu = new QWContextMenu(this);
+    // 菜单停留期间可能已切歌，旧操作只能作用于原曲。
+    const auto item = [this, menu, source, hash](const QString &icon, const QString &text, auto action) {
+        return menu->addItem(icon, text, [this, source, hash, action] {
+            if (source == m_pb->musicSource() && hash == m_pb->musicHash())
+                action();
+        });
     };
-    auto *searchTitle = title.isEmpty() ? nullptr : item("search", tr("搜索「%1」").arg(title));
-    auto *searchArtist = artist.isEmpty() ? nullptr : item("search", tr("搜索「%1」").arg(artist));
-    if (searchTitle || searchArtist) menu.addSeparator();
-    auto *detail = item("info", tr("歌曲详情"));
-    auto *fav = item("star", tr("收藏到收藏夹"));
+    if (!title.isEmpty())
+        item("search", tr("搜索「%1」").arg(title), [this, title] { emit searchRequested(title); });
+    if (!artist.isEmpty())
+        item("search", tr("搜索「%1」").arg(artist), [this, artist] { emit searchRequested(artist); });
+    if (!title.isEmpty() || !artist.isEmpty())
+        menu->addSeparator();
+    item("info", tr("歌曲详情"), [this] { emit openDetailRequested(); });
+    auto *fav = item("star", tr("收藏到收藏夹"), [this] { openFavoritePicker(); });
     fav->setCheckable(true);
     fav->setChecked(saved);
-    QAction *like = nullptr;
     if (source != 0) {
         lazyQueryPlatformLike();
         const auto label = [this, source] {
             if (source < 0) return m_heartOn ? tr("移出我喜欢的音乐") : tr("添加到我喜欢的音乐");
             return m_heartOn ? tr("取消平台喜欢") : tr("加入平台喜欢");
         };
-        like = item("heart", label());
-        connect(m_heart, &QAbstractButton::toggled, like, [like, label] { like->setText(label()); });
+        auto *like = item("heart", label(), [this] { toggleLike(); });
+        connect(m_heart, &QAbstractButton::toggled, like, [like, label] { like->setTitle(label()); });
     }
-    QAction *download = nullptr, *saveAs = nullptr;
     if (source == 0 || MusicApiService::instance()->canDownload(source)) {
-        menu.addSeparator();
-        download = item("download", tr("下载到本地"));
-        saveAs = item("folder", tr("另存为…"));
+        menu->addSeparator();
+        const auto download = [this, source, hash, title, artist](bool saveAs) {
+            if (source == 0)
+                return Storage::downloadTrack(0, hash, title, artist, {}, saveAs);
+            auto song = trackMetadata();
+            song.insert("source", source);
+            song.insert("hash", hash);
+            SourceDownloads::enqueue(this, {song}, saveAs);
+        };
+        item("download", tr("下载到本地"), [download] { download(false); });
+        item("folder", tr("另存为…"), [download] { download(true); });
     }
-    auto *picked = QWMenuUtil::execClamped(&menu, globalPos);
-    if (!picked || source != m_pb->musicSource() || hash != m_pb->musicHash()) return;
-    if (picked == searchTitle) emit searchRequested(title);
-    else if (picked == searchArtist) emit searchRequested(artist);
-    else if (picked == detail) emit openDetailRequested();
-    else if (picked == fav) openFavoritePicker();
-    else if (picked == like) toggleLike();
-    else if (picked == download || picked == saveAs) {
-        if (source == 0)
-            return Storage::downloadTrack(0, hash, title, artist, {}, picked == saveAs);
-        auto song = trackMetadata();
-        song.insert("source", source);
-        song.insert("hash", hash);
-        SourceDownloads::enqueue(this, {song}, picked == saveAs);
-    }
+    menu->popupAt(globalPos);
 }
 
 bool PlayBarWidget::eventFilter(QObject *watched, QEvent *event)

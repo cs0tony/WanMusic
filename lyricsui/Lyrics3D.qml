@@ -519,6 +519,7 @@ Item {
         height: 36
         radius: 18
         iconCharacter: "\ue101"
+        tipText: diyPanel.visible ? "收起背景设置" : "打开背景设置"
         iconColor: diyPanel.visible ? "#555555" : "#fbfbfb"
         iconSize: Style.texticon
         buttonColor: diyPanel.visible ? "#88ffffff" : "#55e1e1e1"

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// QWDialogHost 维护对话框栈，Esc 只关闭栈顶。QWTip 提供全局短提示，
-// QWMenuUtil 负责将菜单限制在可用屏幕内。
+// QWDialogHost 维护对话框栈，Esc 只关闭栈顶。QWTip 提供全局短提示。
 #ifndef WANMUSIC_CONTROLS_QWDIALOGS_H
 #define WANMUSIC_CONTROLS_QWDIALOGS_H
 
@@ -149,28 +148,9 @@ private:
     int m_type = 0;
 };
 
-// ------------------------------------------------------------- QWMenuUtil
-
-// 使用独立的样式选择器，让账号菜单、安装菜单等普通 QMenu 保持原样。
-class QWContextMenu final : public QMenu
-{
-    Q_OBJECT
-public:
-    explicit QWContextMenu(QWidget *parent) : QMenu(parent)
-    {
-        setWindowFlag(Qt::FramelessWindowHint);
-        setAttribute(Qt::WA_TranslucentBackground);
-    }
-};
-
 namespace QWMenuUtil
 {
-void styleTrackMenu(QMenu *menu);
-QIcon trackIcon(const QString &name);
-// popup 非阻塞，局部栈对象会随函数返回析构。栈上的右键菜单应使用 execClamped。
-void popupClamped(QMenu *menu, const QPoint &globalPos);
-// 阻塞式弹出：位置钳制 + exec（菜单项经 addAction(text,ctx,functor) 连接的
-// 在 exec 内直接触发；取选中项用返回值）。
+// 安装菜单仍使用原生 QMenu。
 QAction *execClamped(QMenu *menu, const QPoint &globalPos);
 }
 

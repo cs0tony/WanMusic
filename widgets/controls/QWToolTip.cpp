@@ -6,6 +6,7 @@
 #include "QWElidedLabel.h"
 #include "QWTheme.h"
 
+#include <QAbstractButton>
 #include <QAbstractScrollArea>
 #include <QApplication>
 #include <QHelpEvent>
@@ -249,8 +250,16 @@ bool QWToolTip::eventFilter(QObject *watched, QEvent *event)
             refreshElidedTip();
         break;
     case QEvent::ToolTipChange:
-        if (m_owner == watched)
-            hide();
+        if (m_owner == watched) {
+            // 播放、静音等按钮可能经快捷键切换，悬停中同步提示。
+            auto *button = qobject_cast<QAbstractButton *>(watched);
+            if (!button || button->toolTip().isEmpty()) {
+                hide();
+            } else if (m_text != button->toolTip()) {
+                setText_(button->toolTip());
+                place(button->mapToGlobal(m_region.center()));
+            }
+        }
         break;
     case QEvent::ToolTip: {
         auto *help = static_cast<QHelpEvent *>(event);
@@ -273,7 +282,7 @@ bool QWToolTip::eventFilter(QObject *watched, QEvent *event)
             return true;
         if (w->toolTip().isEmpty())
             return false;
-        show(w->toolTip(), help->globalPos(), 0);
+        showForRect(w, w->rect(), w->toolTip(), help->globalPos());
         return true;   // 吞掉，原生方底窗不再弹
     }
     case QEvent::Leave:

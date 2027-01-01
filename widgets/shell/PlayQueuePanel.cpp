@@ -8,9 +8,9 @@
 #include "../pages/StorageList.h"
 #include "../pages/SourceDownloads.h"
 #include "api/MusicApiService.h"
-#include <QMenu>
 
 #include "../AppFont.h"
+#include "../controls/QWContextMenu.h"
 #include "../controls/QWDialogs.h"
 #include "../controls/QWIcon.h"
 #include "../controls/QWListItem.h"
@@ -378,7 +378,7 @@ QWidget *PlayQueuePanel::buildMainPane()
         hl->addWidget(button);
     }
 
-    auto *closeBtn = QWButton::icon(QStringLiteral("x"), QString(), header);
+    auto *closeBtn = QWButton::icon(QStringLiteral("x"), tr("关闭播放列表"), header);
     closeBtn->setFixedSize(36, 36);
     connect(closeBtn, &QWButton::clicked, this, [this] { close(); });
     hl->addWidget(closeBtn);
@@ -965,47 +965,49 @@ void PlayQueuePanel::bindTrack(QWListItem *row, int index, const QueueTrack &tra
     connect(row, &QWidget::customContextMenuRequested, this, [this, row, index, preview, track](QPoint pos) {
         if (m_batch)
             return;
-        QWContextMenu menu(this);
-        QWMenuUtil::styleTrackMenu(&menu);
-        auto item = [&](const QString &icon, const QString &label) {
-            return menu.addAction(QWMenuUtil::trackIcon(icon), label);
+        auto *menu = new QWContextMenu(this);
+        // 菜单打开期间队列可能切歌、重排或重建。不能按旧下标操作别的歌。
+        const auto item = [this, menu, index, preview, track, guard = QPointer(row)]
+                          (const QString &icon, const QString &text, auto action) {
+            return menu->addItem(icon, text, [this, guard, index, preview, track, action] {
+                if (!guard || m_previewId != preview || m_rows.value(index) != guard)
+                    return;
+                const auto current = preview >= 0 ? track : queue()->trackAt(index);
+                if (current.path == track.path && current.source == track.source)
+                    action(current);
+            });
         };
-        auto *play = item("play", "播放");
-        auto *next = item("skip-forward", "下一首播放");
-        auto *star = item("star", "收藏到收藏夹");
-        const bool online = MusicApiService::instance()->canDownload(track.source);
-        auto *download = online || track.source == 0 ? item("download", "下载到本地") : nullptr;
-        auto *saveAs = download ? item("folder", "另存为…") : nullptr;
-        auto *remove = preview < 0 ? item("trash", "从播放列表移除") : nullptr;
-        if (remove && queue()->playListIndex() == index) {
-            remove->setEnabled(false);
-            next->setEnabled(false);
-        }
-        // 菜单打开期间队列可能切歌、重排或重建。不能按旧下标删除别的歌。
-        QPointer<QWListItem> guard(row);
-        auto *picked = QWMenuUtil::execClamped(&menu, row->mapToGlobal(pos));
-        if (!picked || !guard || m_previewId != preview || m_rows.value(index) != row)
-            return;
-        const auto current = preview >= 0 ? track : queue()->trackAt(index);
-        if (current.path != track.path || current.source != track.source)
-            return;
-        if (picked == play)
-            onRowClicked(index, track.path, track.source);
-        else if (picked == next && preview >= 0)
-            pb()->playNext(track.name, track.path, track.artist, track.source, track.cover);
-        else if (picked == next)
-            playRowNext(index);
-        else if (picked == star)
-            favoriteRow(current);
-        else if (picked == download || picked == saveAs) {
-            if (track.source == 0)
-                Storage::downloadTrack(track.source, track.path, track.name, track.artist, {}, picked == saveAs);
+        item("play", tr("播放"), [this, index](const QueueTrack &song) {
+            onRowClicked(index, song.path, song.source);
+        });
+        auto *next = item("skip-forward", tr("下一首播放"), [this, preview, index](const QueueTrack &song) {
+            if (preview >= 0)
+                pb()->playNext(song.name, song.path, song.artist, song.source, song.cover);
             else
-                SourceDownloads::enqueue(this, {QVariantMap{{"source",track.source},{"hash",track.path},
-                    {"title",track.name},{"artist",track.artist},{"cover",track.cover}}}, picked == saveAs);
+                playRowNext(index);
+        });
+        item("star", tr("收藏到收藏夹"), [this](const QueueTrack &song) { favoriteRow(song); });
+        if (track.source == 0 || MusicApiService::instance()->canDownload(track.source)) {
+            const auto download = [this](const QueueTrack &song, bool saveAs) {
+                if (song.source == 0)
+                    Storage::downloadTrack(song.source, song.path, song.name, song.artist, {}, saveAs);
+                else
+                    SourceDownloads::enqueue(this, {QVariantMap{{"source", song.source}, {"hash", song.path},
+                        {"title", song.name}, {"artist", song.artist}, {"cover", song.cover}}}, saveAs);
+            };
+            item("download", tr("下载到本地"), [download](const QueueTrack &song) { download(song, false); });
+            item("folder", tr("另存为…"), [download](const QueueTrack &song) { download(song, true); });
         }
-        else if (picked == remove)
-            removeRow(index);
+        if (preview < 0) {
+            auto *remove = item("trash", tr("从播放列表移除"), [this, index](const QueueTrack &) {
+                removeRow(index);
+            });
+            if (queue()->playListIndex() == index) {
+                remove->setEnabled(false);
+                next->setEnabled(false);
+            }
+        }
+        menu->popupAt(row->mapToGlobal(pos));
     });
 }
 

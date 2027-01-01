@@ -17,10 +17,11 @@ constexpr int kRowH = 28;          // 单行行高
 constexpr int kRowHSub = 44;       // 双行（有副文本）行高
 constexpr int kPadSide = 16;       // 文本左进
 constexpr int kPadSideNoIcon = 12;
-constexpr int kIconSize = 14;
+constexpr int kCheckSize = 14;
+constexpr int kIconSize = 18;
 constexpr int kIconTextGap = 8;
 constexpr int kPadRight = 12;
-constexpr int kMenuTextInset = 9;  // 选择器文字距气泡边缘保持 6 + 9 = 15
+constexpr int kMenuTextInset = 9;
 // 序号列为当前播放标记预留空间。
 constexpr int kLeadBadgeX = 6;
 constexpr int kLeadBadgeW = 20;
@@ -35,6 +36,13 @@ constexpr int kCoverRadius = 10;
 constexpr int kCoverTextGap = 12;  // 封面 ↔ 文本间隙
 constexpr int kInfoGap = 12;       // 来源 ↔ 时长间隙
 constexpr int kMediaTextPx = 12;
+
+QFont rowFont(QFont font, int pixels)
+{
+    font.setPixelSize(pixels);
+    font.setFamily(AppFont::textFamily());
+    return font;
+}
 } // namespace
 
 QWListItem::QWListItem(QWidget *parent)
@@ -52,6 +60,7 @@ void QWListItem::setTitle(const QString &title)
     if (m_title == title)
         return;
     m_title = title;
+    setAccessibleName(title);
     update();
     updateGeometry();
 }
@@ -70,6 +79,7 @@ void QWListItem::setIconName(const QString &lucideName)
     if (m_iconName == lucideName)
         return;
     m_iconName = lucideName;
+    updateGeometry();
     update();
 }
 
@@ -210,7 +220,7 @@ void QWListItem::contentSpan(int *textX, int *rightLimit) const
     const bool plainMenu = m_pillRadius >= 0 && !m_checkable && m_iconName.isEmpty();
     int x = m_leading.isEmpty() ? (plainMenu ? kMenuTextInset : kPadSideNoIcon) : kLeadTextX;
     if (!m_iconName.isEmpty() || m_checkable)
-        x = qMax(x, kPadSideNoIcon + kIconSize + kIconTextGap);
+        x = qMax(x, kPadSideNoIcon + (m_iconName.isEmpty() ? kCheckSize : kIconSize) + kIconTextGap);
     if (m_hasCover)
         x = qMax(x, (m_leading.isEmpty() ? kCoverXNoLead : kCoverXWithLead)
                         + kCoverSize + kCoverTextGap);
@@ -233,17 +243,17 @@ QSize QWListItem::sizeHint() const
 {
     const int h = m_subtitle.isEmpty() ? kRowH : kRowHSub;
     // 弹层决定最终宽度，超长标题在绘制时省略。
-    int w = kPadSide * 2 + QFontMetrics(font()).horizontalAdvance(m_title);
+    int w = kPadSide * 2 + QFontMetrics(rowFont(font(), 13)).horizontalAdvance(m_title);
     if ((m_checkable && m_leading.isEmpty()) || !m_iconName.isEmpty())
-        w += kIconSize + kIconTextGap;
+        w += (m_iconName.isEmpty() ? kCheckSize : kIconSize) + kIconTextGap;
     if (!m_leading.isEmpty())
         w += kLeadTextX - kPadSideNoIcon;
     if (m_hasCover)
         w += kCoverSize + kCoverTextGap;
     if (!m_subtitle.isEmpty())
-        w = qMax(w, kPadSide * 2 + QFontMetrics(font()).horizontalAdvance(m_subtitle));
+        w = qMax(w, kPadSide * 2 + QFontMetrics(rowFont(font(), 11)).horizontalAdvance(m_subtitle));
     if (!m_trailing.isEmpty())
-        w += QFontMetrics(font()).horizontalAdvance(m_trailing) + 12;
+        w += QFontMetrics(rowFont(font(), 11)).horizontalAdvance(m_trailing) + 12;
     if (!m_info.isEmpty() || !m_duration.isEmpty())
         w += trailingReserve() + kPadRight;
     if (m_action)
@@ -295,13 +305,9 @@ void QWListItem::paintEvent(QPaintEvent *event)
             p.fillPath(pill, theme->color(QWTheme::Role::Hover));
     }
 
-    QFont tf = font();
-    tf.setPixelSize(13);
-    tf.setFamily(AppFont::textFamily());   // 同 QWComboBox：自绘文本面钉文本主族防链吞数字
+    const auto tf = rowFont(font(), 13);
     const QFontMetrics tfm(tf);
-    QFont sf = font();
-    sf.setPixelSize(11);
-    sf.setFamily(AppFont::textFamily());
+    const auto sf = rowFont(font(), 11);
     const QFontMetrics sfm(sf);
 
     int textX, rightLimit;
@@ -319,16 +325,15 @@ void QWListItem::paintEvent(QPaintEvent *event)
         p.drawText(area, align, QWIcon::glyph(name));
     };
     if (!selectingRows() && (!m_iconName.isEmpty() || m_checkable)) {
-        const QString glyphName = m_checkable
-            ? (m_checked ? QStringLiteral("check") : QString())
-            : m_iconName;
-        const int ix = kPadSideNoIcon + 2;
+        const QString glyphName = m_checkable && m_checked ? QStringLiteral("check") : m_iconName;
+        const int size = m_iconName.isEmpty() ? kCheckSize : kIconSize;
+        const int ix = m_iconName.isEmpty() ? kPadSideNoIcon + 2 : kMenuTextInset;
         const int blockH = tfm.height() + 2 + sfm.height();
-        const QRect area = m_subtitle.isEmpty() ? QRect(ix, 0, kIconSize, height())
-            : QRect(ix, (height() - blockH) / 2, kIconSize, tfm.height());
+        const QRect area = m_subtitle.isEmpty() ? QRect(ix, 0, size, height())
+            : QRect(ix, (height() - blockH) / 2, size, tfm.height());
         drawGlyph(glyphName, theme->color(isEnabled() && m_selected ? QWTheme::Role::Accent
                                                                     : QWTheme::Role::Ink2),
-                  kIconSize, area, Qt::AlignVCenter | Qt::AlignLeft);
+                  size, area, Qt::AlignVCenter | Qt::AlignLeft);
     }
 
     // 队列预留封面列，图片异步到达时文本不跳动。
@@ -408,10 +413,12 @@ void QWListItem::paintEvent(QPaintEvent *event)
     p.setPen(theme->color(!enabled ? QWTheme::Role::Ink2
                                    : m_selected ? QWTheme::Role::Accent
                                                 : QWTheme::Role::Ink));
+    const int titleRight = m_trailing.isEmpty() ? rightLimit
+        : rightLimit - sfm.horizontalAdvance(m_trailing) - kIconTextGap;
     const int titleH = tfm.height();
     const int top = (height() - titleH - 2 - sfm.height()) / 2;
     m_paintTitleRect = QRect(textX, m_subtitle.isEmpty() ? 0 : top,
-                             qMax(0, rightLimit - textX), m_subtitle.isEmpty() ? height() : titleH);
+                             qMax(0, titleRight - textX), m_subtitle.isEmpty() ? height() : titleH);
     m_tips.clear();
     m_tips.draw(p, m_paintTitleRect, m_title);
     if (!m_subtitle.isEmpty()) {

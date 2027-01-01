@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "widgets/controls/QWSpinBox.h"
+#include <QHelpEvent>
 
 static void checkSpin89(ShellWindow *shell, const QString &dir)
 {
@@ -37,6 +38,18 @@ static void checkSpin89(ShellWindow *shell, const QString &dir)
     };
     check("left-minus", glyph(left, false));
     check("right-plus", glyph(right, true));
+    const auto tipAt = [&](QPoint pos) {
+        QHelpEvent help(QEvent::ToolTip, pos, spin.mapToGlobal(pos));
+        QApplication::sendEvent(&spin, &help);
+        wait(30);
+        for (auto *w : QApplication::topLevelWidgets())
+            if (auto *tip = qobject_cast<QWToolTip *>(w); tip && tip->isVisible())
+                return tip->accessibleName();
+        return QString();
+    };
+    check("minus-tip", tipAt(left) == "减少");
+    check("plus-tip", tipAt(right) == "增加");
+    check("gap-no-tip", tipAt((left + right) / 2).isEmpty());
 
     int signalsSent = 0;
     QObject::connect(&spin, &QWSpinBox::valueChanged, &spin, [&](int) { ++signalsSent; });

@@ -7,6 +7,7 @@
 
 #include "QWIcon.h"
 #include "QWMenu.h"
+#include "QWContextMenu.h"
 #include "QWPopup.h"
 #include "AppFont.h"
 #include "QWTheme.h"
@@ -19,6 +20,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QProxyStyle>
+#include <QToolButton>
 #include <QtMath>
 
 namespace {
@@ -292,7 +294,10 @@ void QWButton::leaveEvent(QEvent *event)
 QWLineEdit::QWLineEdit(QWidget *parent)
     : QLineEdit(parent)
 {
+    QWContextMenu::installOn(this);
     setClearButtonEnabled(true);
+    if (auto *clear = findChild<QToolButton *>(Qt::FindDirectChildrenOnly))
+        clear->setToolTip(tr("清空输入"));
     setPlaceholderText(QStringLiteral("请输入…"));
 }
 
@@ -335,6 +340,7 @@ private:
 QWSearchInput::QWSearchInput(QWidget *parent)
     : QLineEdit(parent)
 {
+    QWContextMenu::installOn(this);
     setProperty("variant", "search");
     setAttribute(Qt::WA_MacShowFocusRect, false);   // 原生方形聚焦圈与 AA 圆角框冲突
     m_clear = new SearchClearButton(this);
@@ -456,9 +462,7 @@ QWComboBox::QWComboBox(QWidget *parent)
 
     // Qt::Popup 仍为独立抓取窗口，组合框负责释放弹窗及菜单子树。
     m_popup = new QWPopup(QWPopup::ActivateMode::Grabbing, this);
-    m_popup->setMenuFrame(true);
-    m_menu = new QWMenu(m_popup, QWMenu::Variant::DropDown);
-    m_popup->setContent(m_menu);
+    m_menu = QWMenu::createDropDown(m_popup);
     // 为锚点和菜单保留间距。
     m_popup->setAnchorGap(6);
     connect(m_menu, &QWMenu::rowSelected, this, [this](int row) {
@@ -611,6 +615,11 @@ QWTabBar::QWTabBar(QWidget *parent)
     setExpanding(false);
     setDrawBase(false);
     setCursor(Qt::PointingHandCursor);
+    // Qt 在布局溢出时才设置箭头方向，构造期按内置按钮名区分。
+    if (auto *left = findChild<QToolButton *>("ScrollLeftButton"))
+        left->setToolTip(tr("向左滚动"));
+    if (auto *right = findChild<QToolButton *>("ScrollRightButton"))
+        right->setToolTip(tr("向右滚动"));
 }
 
 int QWTabBar::addTab_(const QString &label)

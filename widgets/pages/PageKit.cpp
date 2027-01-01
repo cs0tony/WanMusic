@@ -490,6 +490,7 @@ void CoverCard::paintEvent(QPaintEvent *)
     }
 
     // 悬停播放圆钮：38 圆 Accent 底白 glyph，浮现=alpha，缩放 0.8→1（OutBack 近似）
+    m_tips.clear();
     if (m_playable && m_lift > 0.01) {
         const QPointF center(rc.right() - 10.0 - 19, rc.bottom() - 10.0 - 19);
         const qreal r = 19.0 * (0.8 + 0.2 * m_lift);
@@ -499,8 +500,9 @@ void CoverCard::paintEvent(QPaintEvent *)
         p.drawEllipse(center, r, r);
         p.setFont(iconFont(font(), qMax(10, int(20 * (0.8 + 0.2 * m_lift)))));
         p.setPen(Qt::white);
-        p.drawText(QRectF(center.x() - r, center.y() - r, r * 2, r * 2), Qt::AlignCenter,
-                   QWIcon::glyph(QStringLiteral("play")));
+        const QRectF button(center.x() - r, center.y() - r, r * 2, r * 2);
+        p.drawText(button, Qt::AlignCenter, QWIcon::glyph(QStringLiteral("play")));
+        m_tips.add(button.toAlignedRect(), tr("播放"));
         p.setOpacity(1.0);
     }
 
@@ -514,7 +516,6 @@ void CoverCard::paintEvent(QPaintEvent *)
     p.setFont(f);
     p.setPen(t->color(QWTheme::Role::Ink));
     const int textW = m_w;
-    m_tips.clear();
     bool cut;
     const QStringList lines = PageKit::elideTwoLine(m_title, QFontMetrics(f), textW, &cut);
     const auto align = Qt::AlignVCenter | (m_portrait ? Qt::AlignHCenter : Qt::AlignLeft);

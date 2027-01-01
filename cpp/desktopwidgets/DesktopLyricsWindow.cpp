@@ -8,6 +8,7 @@
 #include "AppSettings.h"
 #include "Config.h"
 #include "MusicApiService.h"
+#include "QWToolTip.h"
 #include "audio/AudioEngine.h"
 #include "playback/Playback.h"
 
@@ -22,6 +23,7 @@
 #include <QFont>
 #include <QFontMetrics>
 #include <QGuiApplication>
+#include <QHelpEvent>
 #include <QHideEvent>
 #include <QLinearGradient>
 #include <QMouseEvent>
@@ -326,6 +328,7 @@ DesktopLyricsWindow::DesktopLyricsWindow(QWidget *parent)
     setWindowTitle(QStringLiteral("WanMusic 桌面歌词"));
     setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
     setAttribute(Qt::WA_TranslucentBackground);
+    setAttribute(Qt::WA_AlwaysShowToolTips);
 #if defined(Q_OS_MACOS)
     setAttribute(Qt::WA_MacAlwaysShowToolWindow, true);
 #endif
@@ -1263,6 +1266,20 @@ void DesktopLyricsWindow::changeEvent(QEvent *event)
 
 bool DesktopLyricsWindow::event(QEvent *event)
 {
+    if (event->type() == QEvent::ToolTip && m_playback) {
+        auto *help = static_cast<QHelpEvent *>(event);
+        const auto button = toolbarButtonAt(help->pos());
+        QString text;
+        switch (button) {
+        case ButtonPrevious: text = tr("上一首"); break;
+        case ButtonPlayPause: text = m_playback->inplay() ? tr("暂停") : tr("播放"); break;
+        case ButtonNext: text = tr("下一首"); break;
+        case ButtonClose: text = tr("关闭桌面歌词"); break;
+        case ButtonNone: break;
+        }
+        QWToolTip::showForRect(this, toolbarButtonRect(button), text, help->globalPos());
+        return true;
+    }
     if (event->type() == QEvent::DevicePixelRatioChange) {
         invalidateLineCaches();
         update();

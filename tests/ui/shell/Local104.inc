@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // WANMUSIC_B3_DRIVER=local104:<dir> in the isolated local library fixture.
 #include "widgets/local/FavoritePickerDialog.h"
+#include "TrackMenuProbe.h"
 
 namespace {
 void checkLocalLikes(LocalLibraryContainer *page, const QString &dir)
@@ -49,26 +50,10 @@ void checkLocalLikes(LocalLibraryContainer *page, const QString &dir)
     check("hover-shot", songs->grab().save(dir + "/heart.png"));
 
     const auto selectMenu = [&](const QString &name) {
-        bool found = false;
-        QObject scope;
-        QTimer::singleShot(0, &scope, [&] {
-            for (auto *menu : page->findChildren<QMenu *>()) {
-                if (!menu->isVisible())
-                    continue;
-                for (auto *action : menu->actions()) {
-                    if (action->text() == name) {
-                        found = true;
-                        action->trigger();
-                        break;
-                    }
-                }
-                menu->close();
-            }
-        });
         QContextMenuEvent event(QContextMenuEvent::Mouse, first.center(),
                                 viewport->mapToGlobal(first.center()));
         QApplication::sendEvent(viewport, &event);
-        return found;
+        return TrackMenuProbe::select(TrackMenuProbe::active(), name);
     };
     check("menu-remove", selectMenu("从我喜欢的移除") && !store->isLocalLiked(raw)
           && !library->likedCount() && LocalFavoritesStore(nullptr).localLikes().isEmpty());

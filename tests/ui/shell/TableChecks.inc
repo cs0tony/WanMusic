@@ -81,8 +81,13 @@ void checkTables(ShellWindow *shell, TrackTableWidget *table, LibraryAggregator 
     view->verticalScrollBar()->setValue(0);
     check("short-title", expect(vp, col(0).center() + QPoint(0, first().height()), {}));
     check("gutter", expect(vp, {col(0).right(), first().center().y()}, {}));
-    check("actions", expect(vp, TrackTableView::actionRect(1, first()).center(), {})
-          && view->hoverIndex() == 0 && view->hoverAction() == 1);
+    const QStringList actions = {"收藏到收藏夹", "添加到我喜欢的", "加入播放列表", "打开所在文件夹"};
+    for (int i = 0; i < actions.size(); ++i) {
+        check(QStringLiteral("action-%1").arg(i),
+              expect(vp, TrackTableView::actionRect(i, first()).center(), actions.at(i))
+              && view->hoverIndex() == 0 && view->hoverAction() == i);
+    }
+    check("action-gap", expect(vp, TrackTableView::actionRect(0, first()).center() + QPoint(18, 0), {}));
     shell->resize(760, 640);
     settle();
     qInfo() << "[tbl81] narrow width" << vp->width();

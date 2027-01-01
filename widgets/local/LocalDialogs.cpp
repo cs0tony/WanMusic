@@ -4,6 +4,7 @@
 
 #include "LocalDialogs.h"
 
+#include "QWContextMenu.h"
 #include "QWTheme.h"
 #include "QWWidgets.h"
 #include "api/MusicApiService.h"
@@ -30,6 +31,7 @@ void addInfoRow(QGridLayout *grid, int row, const QString &label, const QString 
     auto *v = new QLabel(value);
     v->setTextFormat(Qt::PlainText);
     v->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    QWContextMenu::installOn(v);
     v->setWordWrap(true);
     v->setStyleSheet(QStringLiteral("color: %1;")
                          .arg(QWTheme::instance()->colorName(QWTheme::Role::Ink)));

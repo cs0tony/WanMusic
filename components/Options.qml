@@ -12,6 +12,16 @@ QtObject {
     property GetWave getWave
     property Item mainLayout
     property QTip mainTip: QTip {}
+    function updateButtonTip(button: Item, text: string): void {
+        if (text.length > 0) {
+            mainTip.parent = button
+            mainTip.text = text
+            mainTip.visible = true
+        } else if (mainTip.parent === button) {
+            mainTip.visible = false
+        }
+    }
+
     property int escDepth: 0
     signal changeTheme()
 

@@ -3,12 +3,14 @@
 #include "QWMenu.h"
 
 #include "QWListItem.h"
+#include "QWPopup.h"
+#include "QWOverlayScrollBar.h"
 #include "QWTheme.h"
 
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QKeyEvent>
-#include <QLabel>
+#include <QScrollArea>
 #include <QVBoxLayout>
 
 namespace {
@@ -32,6 +34,14 @@ QWMenu::QWMenu(QWidget *parent, Variant variant)
     connect(QWTheme::instance(), &QWTheme::changed, this, QOverload<>::of(&QWidget::update));
 }
 
+QWMenu *QWMenu::createDropDown(QWPopup *popup)
+{
+    popup->setMenuFrame(true);
+    auto *menu = new QWMenu(popup, Variant::DropDown);
+    popup->setContent(menu);
+    return menu;
+}
+
 QWListItem *QWMenu::addItem(const QString &title, const QString &subtitle)
 {
     auto *row = new QWListItem(this);
@@ -46,10 +56,7 @@ QWListItem *QWMenu::addItem(const QString &title, const QString &subtitle)
     const int idx = m_rows.size();
     m_rows.append(row);
     connect(row, &QWListItem::clicked, this, [this, idx] {
-        if (m_current != idx) {
-            m_current = idx;
-            emit currentRowChanged(idx);
-        }
+        setCurrentRow(idx);
         emit rowSelected(idx);
     });
     updateGeometry();
@@ -102,7 +109,7 @@ void QWMenu::setCurrentRow(int row)
         m_rows.at(old)->setSelected(false);
     if (m_current >= 0) {
         m_rows.at(m_current)->setSelected(true);
-        m_rows.at(m_current)->setFocus();
+        setFocus();   // 长菜单的方向键也由菜单接收，避免滚动区先消费。
     }
     emit currentRowChanged(m_current);
 }
@@ -112,6 +119,30 @@ void QWMenu::setMinimumContentWidth(int w)
     m_minWidth = qMax(0, w);
     setMinimumWidth(m_minWidth);
     updateGeometry();
+}
+
+void QWMenu::limitHeight(int height)
+{
+    const auto natural = sizeHint();
+    if (natural.height() <= height || maximumHeight() == minimumHeight())
+        return;
+    auto *rows = new QWidget;
+    rows->setLayout(layout());
+    rows->setFixedSize(natural);
+    auto *scroll = new QScrollArea(this);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setWidget(rows);
+    rows->setAutoFillBackground(false);
+    QWOverlayScrollBar::attach(scroll);
+    auto *outer = new QVBoxLayout(this);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->addWidget(scroll);
+    setFixedSize(natural.width(), height);
+    connect(this, &QWMenu::currentRowChanged, scroll, [this, scroll](int index) {
+        if (auto *row = item(index))
+            scroll->ensureWidgetVisible(row, 0, 4);
+    });
 }
 
 QSize QWMenu::sizeHint() const
@@ -125,28 +156,36 @@ void QWMenu::keyPressEvent(QKeyEvent *event)
 {
     const int n = m_rows.size();
     if (n > 0) {
+        const auto moveToEnabled = [this, n](int row, int step) {
+            for (; row >= 0 && row < n; row += step) {
+                if (m_rows.at(row)->isEnabled()) {
+                    setCurrentRow(row);
+                    break;
+                }
+            }
+        };
         switch (event->key()) {
         case Qt::Key_Up:
         case Qt::Key_Left:
-            setCurrentRow(m_current < 0 ? n - 1 : qBound(0, m_current - 1, n - 1));
+            moveToEnabled(m_current < 0 ? n - 1 : m_current - 1, -1);
             event->accept();
             return;
         case Qt::Key_Down:
         case Qt::Key_Right:
-            setCurrentRow(m_current < 0 ? 0 : qBound(0, m_current + 1, n - 1));
+            moveToEnabled(m_current + 1, 1);
             event->accept();
             return;
         case Qt::Key_Home:
-            setCurrentRow(0);
+            moveToEnabled(0, 1);
             event->accept();
             return;
         case Qt::Key_End:
-            setCurrentRow(n - 1);
+            moveToEnabled(n - 1, -1);
             event->accept();
             return;
         case Qt::Key_Enter:
         case Qt::Key_Return:
-            if (m_current >= 0) {
+            if (m_current >= 0 && m_rows.at(m_current)->isEnabled()) {
                 emit rowSelected(m_current);
                 event->accept();
                 return;

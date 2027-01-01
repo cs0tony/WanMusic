@@ -174,6 +174,10 @@ Item {
                     Accessible.onPressAction: root.styleOpen = false
                     Keys.onSpacePressed: root.styleOpen = false
                     Keys.onReturnPressed: root.styleOpen = false
+                    QTip {
+                        text: closeButton.Accessible.name
+                        visible: root.styleOpen && closeMouse.containsMouse && !closeMouse.pressed
+                    }
                     Repeater {
                         model: [-45, 45]
                         Rectangle {

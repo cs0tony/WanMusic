@@ -36,7 +36,8 @@ static void checkDelegateTips(ShellWindow *shell, const QString &dir)
     const auto names = comments->model()->roleNames();
     const int user = names.key("user");
     const int body = names.key("content");
-    check("roles", user && body && user != body);
+    const int liked = names.key("likedByMe");
+    check("roles", user && body && liked && user != body);
     text.setData(text.index(0, 0), primary, user);
     text.setData(text.index(0, 0), secondary, body);
     text.setData(text.index(1, 0), "小明", user);
@@ -66,6 +67,10 @@ static void checkDelegateTips(ShellWindow *shell, const QString &dir)
         };
         check(kind + "title", query(96, 16) == primary);
         if (comment) {
+            const int heart = list.viewport()->width() - 64;
+            check(kind + "like", query(heart, 22) == "点赞");
+            text.setData(text.index(0, 0), true, liked);
+            check(kind + "unlike", query(heart, 22) == "取消点赞");
             // 评论正文已按内容撑开。作者仍有省略提示，正文不应再叠加冗余浮窗。
             check(kind + "unabridged", list.visualRect(text.index(0, 0)).height() > list.height()
                   && query(88, 62).isEmpty() && query(96, 16) == primary);

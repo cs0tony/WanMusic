@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include "widgets/controls/QWContextMenu.h"
 #include "widgets/controls/QWElidedLabel.h"
 #include "widgets/controls/QWToolTip.h"
 
@@ -17,6 +18,7 @@ inline QLabel *songInfoText(QWidget *parent, const QString &text = {})
     label->setWordWrap(true);
     label->setText(text);
     QWToolTip::attachElidedTip(label);
+    QWContextMenu::installOn(label);
     return label;
 }
 
@@ -26,5 +28,6 @@ inline QWElidedLabel *songInfoValue(QWidget *parent, const QString &text = {})
 {
     auto *label = new QWElidedLabel(text, parent);
     label->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+    QWContextMenu::installOn(label);
     return label;
 }

@@ -131,21 +131,23 @@
             check("queue-first-cover", hasCover(rows[0], QColor(75, 47, 33)));
             check("queue-second-cover", hasCover(rows[1], QColor(20, 160, 110)));
             check("queue-frame", grab().save(dir + "/queue.png"));
-            QTimer::singleShot(150, this, [=] {
-                auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
-                check("menu-open", panel->isVisible() && menu && menu->actions().size() == 4
-                      && std::ranges::none_of(menu->actions(), [](auto *a) {
-                        return a->text() == "下载到本地" || a->text().startsWith("另存为");
-                    }));
-                if (menu) {
-                    check("menu-frame", menu->grab().save(dir + "/menu.png"));
-                    menu->close();
-                }
-            });
             const QPoint pt = rows.first()->rect().center();
             QContextMenuEvent request(QContextMenuEvent::Mouse, pt, rows.first()->mapToGlobal(pt));
             QApplication::sendEvent(rows.first(), &request);
-            check("menu-dismiss", panel->isVisible() && queue->rowCount() == 2);
+            auto *popup = TrackMenuProbe::active();
+            QStringList labels;
+            if (popup) {
+                auto *menu = popup->menu();
+                for (int i = 0; i < menu->count(); ++i)
+                    labels.append(menu->item(i)->title());
+            }
+            check("menu-open", panel->isVisible() && popup
+                  && labels == QStringList{"播放", "下一首播放", "收藏到收藏夹", "从播放列表移除"});
+            if (popup) {
+                check("menu-frame", popup->grab().save(dir + "/menu.png"));
+                popup->close();
+            }
+            check("menu-dismiss", !TrackMenuProbe::active() && panel->isVisible() && queue->rowCount() == 2);
             queue->savePlaylist("封面回归");
             auto *saved = queue->savedPlaylists();
             if (!waitUntil([&] { return saved->rowCount() > 0; }, 3000)) {

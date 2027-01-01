@@ -549,6 +549,7 @@ void QWVolumePopup::refreshMuteIcon()
     const bool muted = m_mutedProvider && m_mutedProvider();
     m_muteBtn->setIconName(muted ? QStringLiteral("volume-x")
                                  : QStringLiteral("volume-2"));
+    m_muteBtn->setToolTip(muted ? tr("取消静音") : tr("静音"));
 }
 
 bool QWVolumePopup::shouldDismissOnOutsidePress() const

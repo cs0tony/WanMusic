@@ -11,6 +11,7 @@
 #include "api/MygoConvert.h"
 #include "api/OnlineListModel.h"
 #include "api/SourceCatalog.h"
+#include "widgets/controls/QWContextMenu.h"
 #include "widgets/controls/QWElidedLabel.h"
 #include "widgets/controls/QWCoverBox.h"
 #include "widgets/controls/QWWidgets.h"
@@ -28,7 +29,6 @@
 #include <QLabel>
 #include <QPainter>
 #include <QPainterPath>
-#include <QMenu>
 #include <QStyle>
 #include <QStackedWidget>
 #include <QTabBar>
@@ -331,30 +331,19 @@ QWidget *AccountPage::makePlaylistTab(QWidget *parent)
         const QVariantMap pl = m_plModel->get(row);
         const QString id = pl.value(QStringLiteral("hash")).toString();
         const QString name = pl.value(QStringLiteral("title")).toString();
-        QWContextMenu menu(m_plList);
-        // 菜单图标走 glyphIcon 位图（QMenu 文本系统字体，PUA 混排会乱字）
-        menu.addAction(QStringLiteral("打开"), this, [this, row] {
-                           const QVariantMap p = m_plModel->get(row);
-                           emit playlistOpenRequested(p.value(QStringLiteral("hash")).toString(),
-                                                      p.value(QStringLiteral("title")).toString(),
-                                                      p.value(QStringLiteral("cover")).toString(),
-                                                      p.value(QStringLiteral("mine")).toBool());
-                       })
-            ->setIcon(QWIcon::glyphIcon(QStringLiteral("play"),
-                                        QWTheme::instance()->color(QWTheme::Role::Ink2), 16));
-        if (pl.value(QStringLiteral("mine")).toBool()) {
-            menu.addAction(QStringLiteral("改名"), this, [this, id, name] {
-                               CloudPlaylists::rename(this, m_sourceId, id, name, {});
-                           })
-                ->setIcon(QWIcon::glyphIcon(QStringLiteral("pencil"),
-                                            QWTheme::instance()->color(QWTheme::Role::Ink2), 16));
-            menu.addAction(QStringLiteral("删除"), this, [this, id, name] {
-                               CloudPlaylists::remove(this, m_sourceId, id, name, {});
-                           })
-                ->setIcon(QWIcon::glyphIcon(QStringLiteral("trash"),
-                                            QWTheme::instance()->color(QWTheme::Role::Ink2), 16));
+        auto *menu = new QWContextMenu(m_plList);
+        menu->addItem("play", tr("打开"), [this, pl, id, name] {
+            emit playlistOpenRequested(id, name, pl.value("cover").toString(), pl.value("mine").toBool());
+        });
+        if (pl.value("mine").toBool()) {
+            menu->addItem("pencil", tr("改名"), [this, id, name] {
+                CloudPlaylists::rename(this, m_sourceId, id, name, {});
+            });
+            menu->addItem("trash", tr("删除"), [this, id, name] {
+                CloudPlaylists::remove(this, m_sourceId, id, name, {});
+            });
         }
-        QWMenuUtil::execClamped(&menu, gp);
+        menu->popupAt(gp);
     });
     return box;
 }

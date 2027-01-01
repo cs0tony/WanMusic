@@ -381,7 +381,7 @@ void QWTheme::installQss()
         "QMenu { background: %14; color: %16; border: 1px solid %15; border-radius: 10px; "
         "  padding: 6px; font-size: 13px; } "
         // 包含 1px 描边共内缩 4px，首尾选项的 6px 圆角与外框同心。
-        "QWContextMenu, QMenu#qt_edit_menu { background: %25; border-color: %24; padding: 3px; } "
+        "QMenu#qt_edit_menu { background: %25; border-color: %24; padding: 3px; } "
         "QMenu::item { padding: 6px 24px 6px 12px; border-radius: 6px; } "
         "QMenu::item:selected { background: %8; color: %7; } "
         "QMenu::separator { height: 1px; background: %5; margin: 5px 8px; } "

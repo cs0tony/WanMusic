@@ -10,8 +10,8 @@
 #include "cpp/playback/Playback.h"
 #include "widgets/Config.h"
 #include "widgets/Style.h"
+#include "widgets/controls/QWContextMenu.h"
 #include "widgets/controls/QWDialogs.h"
-#include "widgets/controls/QWIcon.h"
 #include "widgets/controls/QWElidedLabel.h"
 #include "widgets/controls/QWLists.h"
 #include "widgets/controls/QWPopup.h"
@@ -137,32 +137,19 @@ void ShellWindow::runB4Driver()
     }
 
     if (mode == QLatin1String("b5")) {
-        // 插件中心验收：①菜单图标渲染（插件中心扫尾后 glyphIcon 位图路径）②界面分区
-        // 深浅切换实时生效（含播放条/设置页自身）③死代码删除后壳全视图
-        QTimer::singleShot(2500, this, [this, shot, dir] {
-            // ① 真实右键菜单路径：SongListView::openRowMenu 需要数据行，
-            //    驱动里用同一条渲染链（QAction::setIcon(QWIcon::glyphIcon)）
-            //    弹同款菜单拍渲染证据；单发定时器 900ms 后自动关
+        // ① 使用歌曲右键菜单的行控件绘制字形，截图不依赖曲库数据。
+        QTimer::singleShot(2500, this, [this, dir] {
             openSettingsView();
             m_settings->showSection(1);
-            QMenu menu(this);
-            const QColor ink = QWTheme::instance()->color(QWTheme::Role::Ink2);
-            menu.addAction(QStringLiteral("播放"), [] {})->setIcon(
-                QWIcon::glyphIcon(QStringLiteral("play"), ink, 16));
-            menu.addAction(QStringLiteral("下一首播放"), [] {})->setIcon(
-                QWIcon::glyphIcon(QStringLiteral("skip-forward"), ink, 16));
-            menu.addAction(QStringLiteral("添加到列表"), [] {})->setIcon(
-                QWIcon::glyphIcon(QStringLiteral("list-plus"), ink, 16));
-            menu.addSeparator();
-            menu.addAction(QStringLiteral("歌曲信息"), [] {})->setIcon(
-                QWIcon::glyphIcon(QStringLiteral("info"), ink, 16));
-            QTimer::singleShot(900, &menu, [&menu, dir] {
-                // 菜单已可见：popup 是独立顶层窗口，widget->grab() 拍不到 → 全屏截
-                if (QScreen *s = QGuiApplication::primaryScreen())
-                    s->grabWindow(0).save(dir + QStringLiteral("/b5-menu.png"));
-                menu.close();
-            });
-            menu.exec(geometry().center());
+            auto *menu = new QWContextMenu(this);
+            menu->addItem("play", "播放", {});
+            menu->addItem("skip-forward", "下一首播放", {});
+            menu->addItem("list-plus", "添加到列表", {});
+            menu->addSeparator();
+            menu->addItem("info", "歌曲信息", {});
+            menu->popupAt(mapToGlobal(rect().center()));
+            menu->grab().save(dir + QStringLiteral("/b5-menu.png"));
+            menu->close();
         });
         QTimer::singleShot(4200, this, [this, shot] {
             shot(QStringLiteral("b5-settings-interface"));

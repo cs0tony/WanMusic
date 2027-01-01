@@ -704,9 +704,8 @@ QWidget *SettingsPage::buildInterfacePage()
             auto *dlg = new QWDialog(fontCard);
             dlg->setTitle(QStringLiteral("选择字体"));
             dlg->hideButtons();
-            auto *search = new QLineEdit(dlg);
+            auto *search = new QWLineEdit(dlg);
             search->setPlaceholderText(QStringLiteral("搜索字体…"));
-            search->setClearButtonEnabled(true);
             dlg->contentLayout()->addWidget(search);
             auto *list = new QListWidget(dlg);
             list->setFixedHeight(360);

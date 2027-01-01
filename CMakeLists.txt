@@ -99,6 +99,8 @@ qt_add_executable(${PROJECT_NAME}
     widgets/controls/QWPopup.cpp
     widgets/controls/QWMenu.h
     widgets/controls/QWMenu.cpp
+    widgets/controls/QWContextMenu.h
+    widgets/controls/QWContextMenu.cpp
     widgets/controls/QWListItem.h
     widgets/controls/QWListItem.cpp
     widgets/controls/QWSpinBox.h

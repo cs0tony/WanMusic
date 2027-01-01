@@ -5,7 +5,7 @@
 #include "widgets/controls/QWSpinBox.h"
 #include "widgets/controls/QWOverlayScrollBar.h"
 #include <QLineEdit>
-#include <QMenu>
+#include "TrackMenuProbe.h"
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QWindow>

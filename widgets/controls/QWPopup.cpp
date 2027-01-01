@@ -221,9 +221,10 @@ void QWPopup::setContent(QWidget *content)
     m_content->installEventFilter(this);
 }
 
-void QWPopup::setAnchor(QWidget *anchor)
+void QWPopup::setAnchor(QWidget *anchor, const QRect &localRect)
 {
     m_anchor = anchor;
+    m_anchorRect = localRect;
     installCloseWatchers();
 }
 
@@ -332,23 +333,30 @@ void QWPopup::installCloseWatchers()
         win->installEventFilter(this);
 }
 
+QRect QWPopup::anchorAvailableGeometry() const
+{
+    if (!isWindow())
+        return QRect(parentWidget()->mapToGlobal(QPoint()), parentWidget()->size());
+    QScreen *screen = m_anchorRect.isValid()
+        ? QGuiApplication::screenAt(m_anchor->mapToGlobal(m_anchorRect.center())) : m_anchor->screen();
+    if (!screen)
+        screen = QGuiApplication::primaryScreen();
+    return screen ? screen->availableGeometry() : QRect();
+}
+
 QRect QWPopup::desiredBubbleRect() const
 {
     if (!m_anchor)
         return QRect();
     // 锚点全局矩形（设备无关坐标；多屏/DPI 安全——Qt6 mapToGlobal/screen()
     // 均为逻辑坐标，窗口落到不同 DPR 屏由窗口系统处理）
-    const QRect ag(m_anchor->mapToGlobal(QPoint(0, 0)), m_anchor->size());
-    QScreen *screen = m_anchor->screen();
-    if (!screen)
-        screen = QGuiApplication::primaryScreen();
-    const QRect av = !isWindow()
-        ? QRect(parentWidget()->mapToGlobal(QPoint()), parentWidget()->size())
-        : (screen ? screen->availableGeometry() : QRect());
-
+    const QRect local = m_anchorRect.isValid() ? m_anchorRect : m_anchor->rect();
+    const QRect ag(m_anchor->mapToGlobal(local.topLeft()), local.size());
+    const QRect av = anchorAvailableGeometry();
     const QSize bs = bubbleRect().size();   // 气泡尺寸 = 窗口 - 留白带
-    const int winW = width(), winH = height();
-    const int pad = isWindow() ? kScreenMargin : m_margin;
+    // 右击点可能落在屏幕边缘，阴影也留在可用区域内。
+    const int pad = isWindow() ? kScreenMargin + (m_anchorRect.isValid() ? m_margin : 0) : m_margin;
+    const QSize span = isWindow() && !m_anchorRect.isValid() ? size() : bs;
 
     // 边缘翻转：偏好侧放不下（越过屏幕可用区），对侧放得下才翻
     Edge edge = m_edge;
@@ -370,14 +378,14 @@ QRect QWPopup::desiredBubbleRect() const
         if (av.isNull())
             return x;
         const int left = av.left() + pad;
-        const int right = av.right() + 1 - pad - (isWindow() ? winW : bs.width());
+        const int right = av.right() + 1 - pad - span.width();
         return qBound(left, x, qMax(left, right));
     };
     const auto alongY = [&](int y) {
         if (av.isNull())
             return y;
         const int top = av.top() + pad;
-        const int bottom = av.bottom() + 1 - pad - (isWindow() ? winH : bs.height());
+        const int bottom = av.bottom() + 1 - pad - span.height();
         return qBound(top, y, qMax(top, bottom));
     };
 
@@ -403,7 +411,7 @@ QRect QWPopup::desiredBubbleRect() const
                                           : ag.left() - m_gap - bs.width();
         bubble = QRect(x, alongY(y), bs.width(), bs.height());
     }
-    if (!isWindow())
+    if (m_anchorRect.isValid() || !isWindow())
         bubble.moveTo(alongX(bubble.x()), alongY(bubble.y()));
     return bubble;
 }

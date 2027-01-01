@@ -5,6 +5,7 @@
 #include "FavoritePickerDialog.h"
 #include "LocalDialogs.h"
 #include "QWElidedLabel.h"
+#include "QWContextMenu.h"
 #include "QWDialogs.h"
 #include "QWEmptyState.h"
 #include "QWIcon.h"
@@ -28,7 +29,6 @@
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QMenu>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSet>
@@ -1286,13 +1286,14 @@ void LocalLibraryContainer::openSongFolder(const QString &path)
 void LocalLibraryContainer::showRowMenu(const QVariantMap &row, const QString &context,
                                         const QPoint &globalPos)
 {
-    QWContextMenu menu(this);
-    QAction *actions[7] = { nullptr, nullptr, nullptr, nullptr, nullptr,
-                            nullptr, nullptr };
-    actions[0] = menu.addAction(QStringLiteral("立即播放"));
-    actions[1] = menu.addAction(QStringLiteral("下一首播放"));
-    actions[2] = menu.addAction(QStringLiteral("添加到播放列表"));
-    auto *playlists = menu.addMenu(tr("添加到我的歌单"));
+    auto *menu = new QWContextMenu(this);
+    const auto add = [this, menu, row, context](int choice, const QString &icon, const QString &text) {
+        menu->addItem(icon, text, [this, choice, row, context] { trackMenuAction(choice, row, context); });
+    };
+    add(0, "play", tr("立即播放"));
+    add(1, "skip-forward", tr("下一首播放"));
+    add(2, "list-plus", tr("添加到播放列表"));
+    auto *playlists = menu->addSubMenu("list-music", tr("添加到我的歌单"));
     const auto insertTrack = [this, row](int id) {
         const QString path = row.value("path").toString();
         QString title = row.value("title").toString();
@@ -1301,7 +1302,7 @@ void LocalLibraryContainer::showRowMenu(const QVariantMap &row, const QString &c
         m_songs->addSongs(id, {QVariantMap{{"name", title}, {"path", path},
                                            {"artist", row.value("artist")}}});
     };
-    playlists->addAction(tr("新建歌单…"), this, [this, insertTrack] {
+    playlists->addItem("plus", tr("新建歌单…"), [this, insertTrack] {
         LocalDialogs::inputText(tr("新建歌单"), tr("为歌单设定一个名称："), {},
             [this, insertTrack](bool ok, const QString &text) {
                 if (!ok)
@@ -1311,37 +1312,30 @@ void LocalLibraryContainer::showRowMenu(const QVariantMap &row, const QString &c
                 m_myFolders->createFolder(text.trimmed(), "my", {}, insertTrack);
             });
     });
+    bool first = true;
     for (int i = 0; i < m_myFolders->rowCount(); ++i) {
         const auto idx = m_myFolders->index(i, 0);
         const int id = idx.data(FolderModel::IdRole).toInt();
         if (context == "playlist" && id == m_detailKey.toInt())
             continue;
-        if (playlists->actions().size() == 1)
+        if (first) {
             playlists->addSeparator();
-        QString title = idx.data(FolderModel::NameRole).toString();
-        playlists->addAction(title.replace('&', "&&"), this, [insertTrack, id] { insertTrack(id); });
+            first = false;
+        }
+        playlists->addItem("list-music", idx.data(FolderModel::NameRole).toString(),
+                           [insertTrack, id] { insertTrack(id); });
     }
     const bool liked = LocalFavoritesStore::instance()->isLocalLiked(row.value("path").toString());
-    menu.addAction(liked ? tr("从我喜欢的移除") : tr("添加到我喜欢的"), this,
-                   [row] { toggleTrackLike(row); });
-    actions[3] = menu.addAction(QStringLiteral("收藏到收藏夹"));
+    menu->addItem("heart", liked ? tr("从我喜欢的移除") : tr("添加到我喜欢的"), [row] { toggleTrackLike(row); });
+    add(3, "star", tr("收藏到收藏夹"));
     if (context == QLatin1String("liked")) {
-        actions[4] = menu.addAction(QStringLiteral("打开所在文件夹"));
+        add(4, "folder", tr("打开所在文件夹"));
     } else {
-        actions[4] = menu.addAction(QStringLiteral("音频详情"));
-        actions[5] = menu.addAction(QStringLiteral("编辑元数据"));
-        actions[6] = menu.addAction(context == QLatin1String("playlist")
-            ? QStringLiteral("从歌单移除") : QStringLiteral("移入回收站"));
+        add(4, "info", tr("音频详情"));
+        add(5, "pencil", tr("编辑元数据"));
+        add(6, "trash", context == QLatin1String("playlist") ? tr("从歌单移除") : tr("移入回收站"));
     }
-    QAction *picked = menu.exec(globalPos);
-    if (!picked)
-        return;
-    for (int choice = 0; choice < 7; ++choice) {
-        if (picked == actions[choice]) {
-            trackMenuAction(choice, row, context);
-            return;
-        }
-    }
+    menu->popupAt(globalPos);
 }
 
 void LocalLibraryContainer::trackMenuAction(int choice, const QVariantMap &row,

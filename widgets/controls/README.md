@@ -8,7 +8,7 @@
 Tokens   QWTheme（token 单例 + 全局 QSS + drawRoundedFrame）
 原子     QWButton · QWLineEdit · QWSearchInput · QWComboBox · QWTabBar ·
          QWSwitch · QWSpinBox · QWSlider 系 · QWIconWidget · QWChipButton
-复合     QWPopup · QWMenu · QWListItem · QWToolTip · QWDialog/QWDialogHost/
+复合     QWPopup · QWContextMenu · QWMenu · QWListItem · QWToolTip · QWDialog/QWDialogHost/
          QWTip · QWEmptyState · QWLists（QWListView/QWNavList）·
          QWOverlayScrollBar · QWCoverBox · QWLoadingOverlay · QWQrCode
 壳域     AppFont（textFamily/iconFamily 分族）· PlayBarWidget · PlayQueuePanel ·
@@ -54,6 +54,7 @@ Tokens   QWTheme（token 单例 + 全局 QSS + drawRoundedFrame）
 | 组件 | 文件 | 要点 |
 |---|---|---|
 | QWPopup | QWPopup.h/.cpp | 按锚点定位，空间不足时翻转。统一处理点击外部、Esc 和宿主移动 |
+| QWContextMenu | QWContextMenu.h/.cpp | 右键菜单与选择器共用 `QWMenu::createDropDown`。支持图标、禁用项、子菜单和长列表滚动 |
 | QWMenu / QWListItem | QWMenu.h/.cpp、QWListItem.h/.cpp | 菜单和列表行。`setCheckable/setChecked` 控制勾选，勾选与图标共用一列 |
 | QWToolTip | QWToolTip.h/.cpp | 统一气泡提示；`attachElidedTip`（截断才弹） |
 | QWDialog / QWDialogHost / QWTip | QWDialogs.h/.cpp | 窗内表单、对话框栈和短提示。危险操作通过 `QWDialog::confirm(..., danger=true)` 确认 |
@@ -68,9 +69,9 @@ Tokens   QWTheme（token 单例 + 全局 QSS + drawRoundedFrame）
 
 1. **颜色**统一通过 `QWTheme` 获取。二维码始终使用白底黑码，渐变卡片的前景色需与卡面保持足够对比度。
 2. **圆角**使用 `QWTheme::drawRoundedFrame`，避免描边宽度不均。裁切路径和浮层阴影按各自几何形状绘制。
-3. **图标**在布局中使用 `QWIconWidget`。菜单和按钮的图标槽使用 `QWIcon::glyphIcon`。委托自绘时用 `QWIcon::glyph` 获取字形并指定 `QWIcon::fontFamily()`。
+3. **图标**在布局中使用 `QWIconWidget`。右键菜单直接传字形名。纯图标按钮用 `setToolTip` 提示当前操作，自绘按钮用 `QWToolTip::showForRect` 绑定点击区域。委托自绘时用 `QWIcon::glyph` 获取字形并指定 `QWIcon::fontFamily()`。
 4. **文字**使用 `AppFont::textFamily()`。图标字体中的部分字符是空字形，避免将其设为正文字体。
-5. **表单**通过 `QWDialog::openInWindow()` 或 `openWithHost()` 加入对话框栈，以便 Esc 逐层关闭。右键菜单通过 `QWMenuUtil` 限制在可用屏幕内，栈上创建的菜单使用 `execClamped`。
+5. **表单**通过 `QWDialog::openInWindow()` 或 `openWithHost()` 加入对话框栈，以便 Esc 逐层关闭。右键菜单使用 `new QWContextMenu(owner)`，添加选项并调用 `popupAt(globalPos)`。弹出后立即返回，回调按值捕获所需数据，关闭时自动释放。
 6. **长列表**使用委托按需绘制行，等高时设置 `setUniformItemSizes(true)`，用 `setBatchSize(40)` 分批布局。监听 `atEndChanged` 加载下一页。滚动区通过 `QWOverlayScrollBar::attach` 接入滚动条。
 7. **业务数据**由页面通过参数和回调提供。例如进度条通过 `setFormatter` 接收时间格式化函数。
 
