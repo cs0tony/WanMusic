@@ -2,7 +2,7 @@
 
 WanMusic 是一款桌面音乐播放器，支持 macOS、Windows 和 Linux。你可以直接播放电脑和 WebDAV 服务器里的音乐，也可以通过插件接入在线音乐源。
 
-**项目还在开发中，暂无正式发行版。** 想试用当前功能，请按下方步骤从源码构建。截图来自实际运行的应用，使用离线示例曲库。
+**项目已发布正式版本，可前往 [GitHub Releases](https://github.com/cs0tony/WanMusic/releases) 下载最新安装包。** 想从源码构建，请按下方步骤操作。截图来自实际运行的应用，使用离线示例曲库。
 
 ![WanMusic 本地库首页，侧栏可切换歌曲、专辑、歌手、歌单和文件夹](docs/screenshots/library.png)
 
